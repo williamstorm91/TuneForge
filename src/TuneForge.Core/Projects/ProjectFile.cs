@@ -1,0 +1,112 @@
+using System.IO.Compression;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using TuneForge.Core.Binary;
+using TuneForge.Core.Checksums;
+using TuneForge.Core.Maps;
+
+namespace TuneForge.Core.Projects;
+
+/// <summary>
+/// Reads and writes the open TuneForge project format (*.tfp): a zip archive containing
+/// <c>project.json</c> (metadata, maps, checksums, version list) and <c>versions/{id}.bin</c> (raw images).
+/// </summary>
+public static class ProjectFile
+{
+    public const string Extension = ".tfp";
+    public const int FormatVersion = 1;
+
+    private static readonly JsonSerializerOptions Json = new()
+    {
+        WriteIndented = true,
+        Converters = { new JsonStringEnumConverter() },
+        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
+    };
+
+    private sealed record VersionEntry(Guid Id, string Name, string Comment, DateTimeOffset Created, string File, string Sha256);
+
+    private sealed record Manifest(
+        int FormatVersion,
+        string Name,
+        ProjectInfo Info,
+        DateTimeOffset Created,
+        DateTimeOffset Modified,
+        string SourceFileName,
+        List<VersionEntry> Versions,
+        List<MapDefinition> Maps,
+        List<ChecksumBlock> Checksums,
+        List<Bookmark>? Bookmarks = null);
+
+    public static void Save(Project project, string path)
+    {
+        project.Modified = DateTimeOffset.UtcNow;
+        string tmp = path + ".tmp";
+        using (var fs = File.Create(tmp))
+            Save(project, fs);
+        File.Move(tmp, path, overwrite: true); // atomic replace: a crash never leaves a half-written project
+    }
+
+    public static void Save(Project project, Stream stream)
+    {
+        using var zip = new ZipArchive(stream, ZipArchiveMode.Create, leaveOpen: true);
+        var versions = project.Versions
+            .Select(v => new VersionEntry(v.Id, v.Name, v.Comment, v.Created, $"versions/{v.Id:N}.bin", v.Image.Sha256()))
+            .ToList();
+        var manifest = new Manifest(FormatVersion, project.Name, project.Info, project.Created, project.Modified,
+            project.SourceFileName, versions, project.Maps, project.Checksums, project.Bookmarks);
+
+        var entry = zip.CreateEntry("project.json", CompressionLevel.Optimal);
+        using (var es = entry.Open())
+            JsonSerializer.Serialize(es, manifest, Json);
+
+        foreach (var (v, e) in project.Versions.Zip(versions))
+        {
+            var be = zip.CreateEntry(e.File, CompressionLevel.Optimal);
+            using var bs = be.Open();
+            bs.Write(v.Image.Span);
+        }
+    }
+
+    public static Project Load(string path)
+    {
+        using var fs = File.OpenRead(path);
+        return Load(fs);
+    }
+
+    public static Project Load(Stream stream)
+    {
+        using var zip = new ZipArchive(stream, ZipArchiveMode.Read, leaveOpen: true);
+        var mEntry = zip.GetEntry("project.json") ?? throw new InvalidDataException("Not a TuneForge project: project.json missing.");
+        Manifest m;
+        using (var ms = mEntry.Open())
+            m = JsonSerializer.Deserialize<Manifest>(ms, Json) ?? throw new InvalidDataException("project.json is empty.");
+        if (m.FormatVersion > FormatVersion)
+            throw new InvalidDataException($"Project format {m.FormatVersion} is newer than this program supports ({FormatVersion}).");
+
+        var p = new Project
+        {
+            Name = m.Name,
+            Info = m.Info ?? new(),
+            Created = m.Created,
+            Modified = m.Modified,
+            SourceFileName = m.SourceFileName ?? "",
+        };
+        foreach (var ve in m.Versions)
+        {
+            var be = zip.GetEntry(ve.File) ?? throw new InvalidDataException($"Missing version data {ve.File}.");
+            using var bs = be.Open();
+            using var buf = new MemoryStream();
+            bs.CopyTo(buf);
+            var image = new BinaryImage(buf.ToArray());
+            if (!string.Equals(image.Sha256(), ve.Sha256, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException($"Version '{ve.Name}' is corrupt (hash mismatch).");
+            p.Versions.Add(new ProjectVersion { Id = ve.Id, Name = ve.Name, Comment = ve.Comment, Created = ve.Created, Image = image });
+        }
+        if (p.Versions.Count == 0)
+            throw new InvalidDataException("Project has no versions.");
+        p.Maps.AddRange(m.Maps ?? []);
+        p.Checksums.AddRange(m.Checksums ?? []);
+        p.Bookmarks.AddRange(m.Bookmarks ?? []);
+        return p;
+    }
+}

@@ -1,0 +1,20 @@
+# Build output
+bin/
+obj/
+artifacts/
+TestResults/
+
+# IDE
+.vs/
+.vscode/
+*.user
+*.suo
+.idea/
+
+# Licensing secrets must never be committed (the signing key lives outside this repo in ../licensing-keys)
+*.pem
+*.tflic
+
+# OS
+Thumbs.db
+Desktop.ini

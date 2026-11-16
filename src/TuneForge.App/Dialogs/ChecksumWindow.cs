@@ -1,0 +1,256 @@
+using System.Collections.ObjectModel;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media;
+using TuneForge.Core.Binary;
+using TuneForge.Core.Checksums;
+
+namespace TuneForge.App.Dialogs;
+
+/// <summary>Lists the project's checksum blocks with live status; add, edit, remove, verify and fix.</summary>
+public sealed class ChecksumWindow : Window
+{
+    private readonly List<ChecksumBlock> _blocks;
+    private readonly BinaryImage _image;
+    private readonly ObservableCollection<Row> _rows = [];
+    private readonly ListView _list = new();
+
+    public bool Changed { get; private set; }
+
+    public sealed record Row(ChecksumBlock Block, string Name, string Algorithm, string Ranges, string Store, string Stored, string Calculated, string Status, Brush StatusBrush);
+
+    private readonly BinaryImage? _original;
+    private readonly ChecksumPresetStore? _presets;
+
+    public ChecksumWindow(List<ChecksumBlock> blocks, BinaryImage image, BinaryImage? original = null, ChecksumPresetStore? presets = null)
+    {
+        _blocks = blocks;
+        _image = image;
+        _original = original;
+        _presets = presets;
+        Title = "Checksums";
+        Width = 980;
+        Height = 420;
+        WindowStartupLocation = WindowStartupLocation.CenterOwner;
+        ShowInTaskbar = false;
+
+        var view = new GridView();
+        foreach (var (h, p, w) in new[] { ("Name", "Name", 140), ("Algorithm", "Algorithm", 110), ("Ranges", "Ranges", 220), ("Stored at", "Store", 90), ("Stored", "Stored", 90), ("Calculated", "Calculated", 90) })
+            view.Columns.Add(new GridViewColumn { Header = h, Width = w, DisplayMemberBinding = new System.Windows.Data.Binding(p) });
+        var statusFactory = new FrameworkElementFactory(typeof(TextBlock));
+        statusFactory.SetBinding(TextBlock.TextProperty, new System.Windows.Data.Binding("Status"));
+        statusFactory.SetBinding(TextBlock.ForegroundProperty, new System.Windows.Data.Binding("StatusBrush"));
+        statusFactory.SetValue(TextBlock.FontWeightProperty, FontWeights.SemiBold);
+        view.Columns.Add(new GridViewColumn { Header = "Status", Width = 80, CellTemplate = new DataTemplate { VisualTree = statusFactory } });
+        _list.View = view;
+        _list.ItemsSource = _rows;
+        _list.MouseDoubleClick += (_, _) => Edit();
+
+        var bar = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(10) };
+        Button B(string text, RoutedEventHandler h)
+        {
+            var b = new Button { Content = text, Padding = new Thickness(12, 3, 12, 3), Margin = new Thickness(0, 0, 8, 0) };
+            b.Click += h;
+            bar.Children.Add(b);
+            return b;
+        }
+        B("Add…", (_, _) => Add());
+        B("Edit…", (_, _) => Edit());
+        B("Remove", (_, _) => Remove());
+        B("Correct all", (_, _) => Fix());
+        bar.Children.Add(new Separator { Width = 1, Margin = new Thickness(4, 0, 12, 0) });
+        B("Auto-detect…", (_, _) => Detect()).ToolTip = "Find checksums in the unmodified original (only verified matches are offered)";
+        B("Apply preset…", (_, _) => ApplyPreset());
+        B("Save as preset…", (_, _) => SavePreset());
+        B("Close", (_, _) => Close());
+
+        var dock = new DockPanel();
+        DockPanel.SetDock(bar, Dock.Bottom);
+        dock.Children.Add(bar);
+        dock.Children.Add(new TextBlock
+        {
+            Text = "Blocks are corrected in list order, so a checksum covering another checksum's stored value must come after it.",
+            Margin = new Thickness(10, 8, 10, 4),
+            Foreground = Brushes.DimGray,
+        });
+        DockPanel.SetDock(dock.Children[1], Dock.Top);
+        dock.Children.Add(_list);
+        Content = dock;
+        Reload();
+    }
+
+    private void ReplaceOrAdd(List<ChecksumBlock> blocks, string what)
+    {
+        if (_blocks.Count > 0)
+        {
+            var r = MessageBox.Show(this, $"{what}\n\nReplace the existing {_blocks.Count} block(s)?  (No = add to them)", Title, MessageBoxButton.YesNoCancel, MessageBoxImage.Question);
+            if (r == MessageBoxResult.Cancel) return;
+            if (r == MessageBoxResult.Yes) _blocks.Clear();
+        }
+        else if (MessageBox.Show(this, what + "\n\nUse them for this project?", Title, MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
+        _blocks.AddRange(blocks);
+        Changed = true;
+        Reload();
+    }
+
+    private void Detect()
+    {
+        if (_original == null) return;
+        List<DetectedChecksum> found;
+        System.Windows.Input.Mouse.OverrideCursor = System.Windows.Input.Cursors.Wait;
+        try { found = ChecksumDetector.Detect(_original); }
+        finally { System.Windows.Input.Mouse.OverrideCursor = null; }
+        if (found.Count == 0)
+        {
+            MessageBox.Show(this, "No checksums of a known layout were found in the original.\n\nThe ECU may use an algorithm the detector doesn't know (or a signature). Define blocks by hand, or apply a preset.", Title);
+            return;
+        }
+        string list = string.Join("\n", found.Take(20).Select(f =>
+            $"• {f.Block.Algorithm} over {string.Join(", ", f.Block.Ranges.Select(r => $"{r.Start:X}-{r.End - 1:X}"))} → stored at 0x{f.Block.StoreAddress:X}" +
+            (f.Block.ComplementAddress is { } c ? $" (+inverse at 0x{c:X})" : "") + (f.Confidence == DetectionConfidence.Medium ? "   [16-bit — verify]" : "")));
+        ReplaceOrAdd(found.Select(f => f.Block).ToList(), $"Found {found.Count} checksum(s), each verified against the original:\n\n{list}");
+    }
+
+    private void ApplyPreset()
+    {
+        if (_presets == null || _original == null) return;
+        var fits = _presets.FindFits(_original);
+        if (fits.Count == 0) { MessageBox.Show(this, "There are no presets for files of this size yet. Set up the checksums once, then use \"Save as preset\".", Title); return; }
+        var pick = new PresetPickerWindow(fits) { Owner = this };
+        if (pick.ShowDialog() != true || pick.Selected is not { } fit) return;
+        if (!fit.AllValid && MessageBox.Show(this, $"Only {fit.ValidBlocks} of {fit.TotalBlocks} blocks of '{fit.Preset.Name}' are correct on this original, so the preset probably belongs to a different software version.\n\nUse it anyway?",
+                Title, MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes) return;
+        ReplaceOrAdd(fit.Preset.Blocks.Select(b => b.Clone()).ToList(), $"Preset '{fit.Preset.Name}': {fit.TotalBlocks} block(s), {fit.ValidBlocks} correct on the original.");
+    }
+
+    private void SavePreset()
+    {
+        if (_presets == null || _blocks.Count == 0) { MessageBox.Show(this, "Define or detect checksum blocks first.", Title); return; }
+        var name = InputWindow.Ask(this, "Save checksum preset", "Preset name (e.g. ECU + software)", "");
+        if (string.IsNullOrWhiteSpace(name)) return;
+        _presets.Add(name, _blocks, _image.Length);
+        MessageBox.Show(this, $"Saved preset '{name}' ({_blocks.Count} block(s), for {_image.Length:N0}-byte files).", Title);
+    }
+
+    private void Reload()
+    {
+        _rows.Clear();
+        foreach (var b in _blocks)
+        {
+            string ranges = string.Join(", ", b.Ranges.Select(r => $"{r.Start:X}-{r.End - 1:X}"));
+            string fmt = "X" + b.ResultSize * 2;
+            try
+            {
+                var res = ChecksumEngine.Verify(_image, b);
+                _rows.Add(new Row(b, b.Name, b.Algorithm.ToString(), ranges, $"0x{b.StoreAddress:X}", res.Stored.ToString(fmt), res.Calculated.ToString(fmt),
+                    res.IsValid ? "OK" : "Wrong", res.IsValid ? Brushes.ForestGreen : Brushes.Crimson));
+            }
+            catch (Exception ex) when (ex is InvalidOperationException or ArgumentOutOfRangeException or IndexOutOfRangeException)
+            {
+                _rows.Add(new Row(b, b.Name, b.Algorithm.ToString(), ranges, $"0x{b.StoreAddress:X}", "", "", "Error", Brushes.DarkOrange));
+                _list.ToolTip = ex.Message;
+            }
+        }
+    }
+
+    private void Add()
+    {
+        var b = new ChecksumBlock { Name = $"Checksum {_blocks.Count + 1}", Ranges = [new ByteRange(0, _image.Length)], StoreAddress = Math.Max(0, _image.Length - 4) };
+        if (new ChecksumBlockWindow(b, _image.Length) { Owner = this }.ShowDialog() != true) return;
+        _blocks.Add(b);
+        Changed = true;
+        Reload();
+    }
+
+    private void Edit()
+    {
+        if (_list.SelectedItem is not Row row) return;
+        if (new ChecksumBlockWindow(row.Block, _image.Length) { Owner = this }.ShowDialog() != true) return;
+        Changed = true;
+        Reload();
+    }
+
+    private void Remove()
+    {
+        if (_list.SelectedItem is not Row row) return;
+        _blocks.Remove(row.Block);
+        Changed = true;
+        Reload();
+    }
+
+    private void Fix()
+    {
+        try
+        {
+            int n = ChecksumEngine.FixAll(_image, _blocks);
+            if (n > 0) Changed = true;
+            Reload();
+            MessageBox.Show(this, n == 0 ? "All checksums were already correct." : $"{n} checksum(s) corrected.", Title);
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or ArgumentOutOfRangeException)
+        {
+            MessageBox.Show(this, ex.Message, Title, MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+    }
+}
+
+public sealed class ChecksumBlockWindow : FormWindow
+{
+    private readonly ChecksumBlock _b;
+    private readonly int _len;
+    private readonly TextBox _name, _ranges, _store, _init;
+    private readonly ComboBox _alg, _endian, _compl;
+
+    public ChecksumBlockWindow(ChecksumBlock b, int imageLength) : base("Checksum block", 460)
+    {
+        _b = b;
+        _len = imageLength;
+        _name = Field("Name", b.Name);
+        _alg = Choice("Algorithm", b.Algorithm);
+        _ranges = Field("Ranges (start-end; …)", string.Join("; ", b.Ranges.Select(r => $"0x{r.Start:X}-0x{r.End - 1:X}")));
+        _store = Field("Stored at", Hex(b.StoreAddress));
+        _endian = Choice("Byte order", b.Endianness);
+        _compl = Choice("Complement", b.Complement);
+        _init = Field("Initial value", Hex((int)b.InitialValue));
+        _size = Add("Stored size", new ComboBox { ItemsSource = new[] { "Natural for algorithm", "1 byte", "2 bytes", "4 bytes" }, SelectedIndex = b.StoreSize switch { 1 => 1, 2 => 2, 4 => 3, _ => 0 } });
+        _comp = Field("Inverse copy at (optional)", b.ComplementAddress is { } c ? Hex(c) : "");
+    }
+
+    private readonly ComboBox _size;
+    private readonly TextBox _comp;
+
+    protected override string? Validate()
+    {
+        var ranges = new List<ByteRange>();
+        foreach (var part in _ranges.Text.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            var ends = part.Split('-', StringSplitOptions.TrimEntries);
+            if (ends.Length != 2 || !TryParseInt(ends[0], out int s) || !TryParseInt(ends[1], out int e) || e < s || e >= _len)
+                return $"Range '{part}' is invalid. Use inclusive start-end inside the binary, e.g. 0x0-0x7FFFF.";
+            ranges.Add(new ByteRange(s, e + 1));
+        }
+        if (ranges.Count == 0) return "Enter at least one range.";
+        int storeSize = _size.SelectedIndex switch { 1 => 1, 2 => 2, 3 => 4, _ => 0 };
+        int effSize = storeSize > 0 ? storeSize : ChecksumMathSize((ChecksumAlgorithm)_alg.SelectedItem);
+        if (!TryParseInt(_store.Text, out int store) || store < 0 || store + effSize > _len) return "Stored address is outside the binary.";
+        if (!TryParseInt(_init.Text, out int init)) return "Initial value is not a number.";
+        int? compAddr = null;
+        if (_comp.Text.Trim().Length > 0)
+        {
+            if (!TryParseInt(_comp.Text, out int ca) || ca < 0 || ca + effSize > _len) return "Inverse copy address is outside the binary.";
+            compAddr = ca;
+        }
+        _b.StoreSize = storeSize;
+        _b.ComplementAddress = compAddr;
+        _b.Name = _name.Text.Trim();
+        _b.Algorithm = (ChecksumAlgorithm)_alg.SelectedItem;
+        _b.Ranges = ranges;
+        _b.StoreAddress = store;
+        _b.Endianness = (Endianness)_endian.SelectedItem;
+        _b.Complement = (ChecksumComplement)_compl.SelectedItem;
+        _b.InitialValue = (uint)init;
+        return null;
+    }
+
+    private static int ChecksumMathSize(ChecksumAlgorithm a) => new ChecksumBlock { Algorithm = a }.ResultSize;
+}

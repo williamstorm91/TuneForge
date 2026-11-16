@@ -1,0 +1,12 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/TuneForge.App/TuneForge.App.csproj" />
+    <Project Path="src/TuneForge.Core/TuneForge.Core.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/TuneForge.Core.Tests/TuneForge.Core.Tests.csproj" />
+  </Folder>
+  <Folder Name="/tools/">
+    <Project Path="tools/TuneForge.LicenseTool/TuneForge.LicenseTool.csproj" />
+  </Folder>
+</Solution>

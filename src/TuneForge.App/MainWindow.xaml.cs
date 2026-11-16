@@ -1,0 +1,1239 @@
+﻿using System.Collections.ObjectModel;
+using System.ComponentModel;
+using System.Globalization;
+using System.IO;
+using System.Runtime.CompilerServices;
+using System.Text;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Data;
+using System.Windows.Input;
+using System.Windows.Media;
+using Microsoft.Win32;
+using TuneForge.App.Controls;
+using TuneForge.App.Dialogs;
+using TuneForge.App.Licensing;
+using TuneForge.Core.Licensing;
+using TuneForge.Core.Binary;
+using TuneForge.Core.Checksums;
+using TuneForge.Core.Compare;
+using TuneForge.Core.Import;
+using TuneForge.Core.Library;
+using TuneForge.Core.Maps;
+using TuneForge.Core.Projects;
+
+namespace TuneForge.App;
+
+public partial class MainWindow : Window
+{
+    // ---------------- row models ----------------
+
+    public sealed class MapRow(MapDefinition map) : INotifyPropertyChanged
+    {
+        private Brush _brush = Brushes.Black;
+        private string _delta = "";
+        public MapDefinition Map { get; } = map;
+        public string Name => Map.Name;
+        public string Folder => Map.Folder.Length == 0 ? "(no folder)" : Map.Folder;
+        public string Address => Map.Address.ToString("X6");
+        public string Size => Map.Kind == MapKind.Value ? "1" : $"{Map.Columns}×{Map.Rows}";
+        public string Tip => $"{Map.Name}\n{Map.Description}".Trim();
+        public Brush Brush { get => _brush; set { _brush = value; Raise(); } }
+        public string Delta { get => _delta; set { _delta = value; Raise(); } }
+        public event PropertyChangedEventHandler? PropertyChanged;
+        private void Raise([CallerMemberName] string? p = null) => PropertyChanged?.Invoke(this, new(p));
+        public void RefreshAll() => PropertyChanged?.Invoke(this, new(null));
+    }
+
+    public sealed record VersionRow(ProjectVersion Version, string Name, string Created, string Changed, string Comment);
+    public sealed record LibRow(LibraryMatch Match, string ScoreText, Brush Brush, string Title, string Options);
+    public sealed record ChangeRow(string What, string Address, string Count, string Detail, int Offset, int Length, MapDefinition? Map);
+    public sealed record PaletteItem(string Title, string Hint, string Icon, Action Run);
+
+    // ---------------- state ----------------
+
+    private readonly AppSettings _settings = AppSettings.Load();
+    private readonly Licensing.LicenseManager _license = Licensing.LicenseManager.Load();
+    private Project? _project;
+    private string? _path;
+    private bool _dirty;
+    private bool _loading;
+    private readonly Dictionary<ProjectVersion, EditHistory> _histories = [];
+    private readonly ObservableCollection<MapRow> _mapRows = [];
+    private readonly Dictionary<Guid, TabItem> _openMaps = [];
+    private TuneLibrary? _library;
+    private List<PaletteItem> _paletteAll = [];
+
+    private const string ProjectFilter = "TuneForge project (*.tfp)|*.tfp";
+    private const string BinaryFilter = "ECU binaries (*.bin;*.ori;*.mod;*.hex)|*.bin;*.ori;*.mod;*.hex|All files (*.*)|*.*";
+
+    public MainWindow()
+    {
+        InitializeComponent();
+        var view = (ListCollectionView)CollectionViewSource.GetDefaultView(_mapRows);
+        view.GroupDescriptions.Add(new PropertyGroupDescription(nameof(MapRow.Folder)));
+        view.SortDescriptions.Add(new SortDescription(nameof(MapRow.Folder), ListSortDirection.Ascending));
+        view.SortDescriptions.Add(new SortDescription(nameof(MapRow.Address), ListSortDirection.Ascending));
+        view.Filter = o => MapFilter((MapRow)o);
+        MapList.ItemsSource = view;
+
+        Hex.Edited += OnEdited;
+        Hex.CursorMoved += _ => UpdateCursorText();
+        Hex.SelectionChanged += () =>
+        {
+            Graph.Selection = Hex.Selection;
+            Graph.CursorOffset = Hex.Cursor_;
+            Graph.ScrollTo(Hex.Cursor_);
+        };
+        Hex.KeyDown += (_, e) =>
+        {
+            if (e.Key == Key.K && Keyboard.Modifiers == ModifierKeys.None) { NewMap_Click(this, new RoutedEventArgs()); e.Handled = true; }
+        };
+        Graph.RangeSelected += (s, end) =>
+        {
+            Hex.GoTo(s, end - s);
+            UpdateCursorText();
+        };
+        Graph.Activated += o => { ShowHex_Click(this, new RoutedEventArgs()); Hex.GoTo(o); Hex.Focus(); };
+        Graph.KeyDown += (_, e) =>
+        {
+            if (e.Key == Key.K && Keyboard.Modifiers == ModifierKeys.None) { NewMap_Click(this, new RoutedEventArgs()); e.Handled = true; }
+        };
+        Drop += OnDrop;
+        PreviewKeyDown += OnPreviewKeyDown;
+        AutoChecksumItem.IsChecked = _settings.AutoChecksum;
+        BuildInfoForm();
+        BuildRecent();
+        UpdateUi();
+        Loaded += (_, _) =>
+        {
+            if (_license.State == LicenseState.TrialExpired) License_Click(this, new RoutedEventArgs());
+            OfferRecovery();
+            StartAutosave();
+        };
+
+        var args = Environment.GetCommandLineArgs();
+        if (args.Length > 1 && File.Exists(args[1])) Loaded += (_, _) => OpenAny(args[1]);
+    }
+
+    private ProjectVersion? Current => VersionBox.SelectedItem as ProjectVersion;
+    private ProjectVersion? Comparison => CompareBox.SelectedItem as ProjectVersion;
+    private bool CurrentIsOriginal => _project != null && Current == _project.Original;
+    private EditHistory? History => Current != null && _histories.TryGetValue(Current, out var h) ? h : null;
+    private MapDocument? ActiveDoc => (Docs.SelectedItem as TabItem)?.Content as MapDocument;
+    private MapDefinition? SelectedMap => ActiveDoc?.Map ?? (MapList.SelectedItem as MapRow)?.Map;
+
+    private string MapAt(int offset)
+    {
+        var m = _project?.Maps.FirstOrDefault(m => offset >= m.Address && offset < m.EndAddress);
+        return m == null ? "" : $"in {m.Name}";
+    }
+
+    // ---------------- general refresh ----------------
+
+    private void OnEdited()
+    {
+        _dirty = true;
+        foreach (var tab in _openMaps.Values)
+            if (tab.Content is MapDocument d) d.Refresh();
+        Hex.InvalidateVisual();
+        RefreshChanges();
+        UpdateTitle();
+        UpdateUndoUi();
+    }
+
+    private void UpdateTitle()
+    {
+        string lic = _license.State == LicenseState.Licensed ? "" : _license.State == LicenseState.Trial ? $"  [Trial: {_license.TrialDaysLeft} days]" : "  [Viewer — trial expired]";
+        Title = (_project == null ? "TuneForge" : $"{_project.Name}{(_dirty ? " •" : "")} — TuneForge") + lic;
+        LicenseText.Text = _license.Describe();
+    }
+
+    private void UpdateUi()
+    {
+        UpdateTitle();
+        bool has = _project != null;
+        foreach (var c in new FrameworkElement[] { VersionBox, CompareBox, OpBox, OpValue, SearchBox, Sidebar })
+            c.IsEnabled = has;
+        HexTab.Visibility = InfoTab.Visibility = has ? Visibility.Visible : Visibility.Collapsed;
+        StartTab.Visibility = has ? Visibility.Collapsed : Visibility.Visible;
+        if (!has) Docs.SelectedItem = StartTab;
+        LibFolderText.Text = "Library: " + _settings.LibraryFolder;
+        UpdateUndoUi();
+    }
+
+    private void UpdateUndoUi()
+    {
+        var h = History;
+        UndoButton.IsEnabled = UndoMenu.IsEnabled = h?.CanUndo == true;
+        RedoButton.IsEnabled = RedoMenu.IsEnabled = h?.CanRedo == true;
+        UndoMenu.Header = h?.UndoName is { } u ? $"_Undo {u}" : "_Undo";
+        RedoMenu.Header = h?.RedoName is { } r ? $"_Redo {r}" : "_Redo";
+        UndoButton.ToolTip = h?.UndoName is { } u2 ? $"Undo {u2} (Ctrl+Z)" : "Undo (Ctrl+Z)";
+        RedoButton.ToolTip = h?.RedoName is { } r2 ? $"Redo {r2} (Ctrl+Y)" : "Redo (Ctrl+Y)";
+    }
+
+    private bool ConfirmDiscard()
+    {
+        if (!_dirty || _project == null) return true;
+        var r = MessageBox.Show(this, $"Save changes to '{_project.Name}'?", "TuneForge", MessageBoxButton.YesNoCancel, MessageBoxImage.Question);
+        if (r == MessageBoxResult.Cancel) return false;
+        return r != MessageBoxResult.Yes || SaveProject(false);
+    }
+
+    protected override void OnClosing(CancelEventArgs e)
+    {
+        if (!ConfirmDiscard()) e.Cancel = true;
+        base.OnClosing(e);
+    }
+
+    // ---------------- project loading ----------------
+
+    private void LoadProject(Project p, string? path)
+    {
+        foreach (var tab in _openMaps.Values.ToList()) Docs.Items.Remove(tab);
+        _openMaps.Clear();
+        _histories.Clear();
+        _project = p;
+        _path = path;
+        _dirty = false;
+        _loading = true;
+        VersionBox.ItemsSource = null;
+        VersionBox.ItemsSource = p.Versions;
+        CompareBox.ItemsSource = null;
+        CompareBox.ItemsSource = p.Versions;
+        VersionBox.SelectedIndex = p.Versions.Count - 1;
+        CompareBox.SelectedIndex = 0;
+        _loading = false;
+        FillInfoForm();
+        RebuildMapRows();
+        RefreshBookmarks();
+        ShowVersion();
+        UpdateUi();
+        Docs.SelectedItem = HexTab;
+        LibMatches.ItemsSource = null;
+        LibResult.Text = "";
+        StatusText.Text = $"{p.Name}: {p.Original.Image.Length:N0} bytes, {p.Maps.Count} maps, {p.Versions.Count} versions.";
+        if (path != null) { _settings.AddRecent(path); BuildRecent(); }
+    }
+
+    private void ShowVersion()
+    {
+        if (_project == null || Current == null) return;
+        if (!CurrentIsOriginal && !_histories.ContainsKey(Current))
+        {
+            var h = new EditHistory(Current.Image);
+            h.Changed += UpdateUndoUi;
+            _histories[Current] = h;
+        }
+        Hex.Image = Current.Image;
+        Hex.Original = Comparison != Current ? Comparison?.Image : null;
+        Hex.Maps = _project.Maps;
+        Hex.ReadOnly = CurrentIsOriginal;
+        Graph.Image = Current.Image;
+        Graph.Original = Hex.Original;
+        Graph.Maps = _project.Maps;
+        Graph.InvalidateVisual();
+        UpdateCursorText();
+        foreach (var tab in _openMaps.Values)
+            if (tab.Content is MapDocument d) LoadDoc(d);
+        RefreshChanges();
+        RefreshVersionList();
+        UpdateUndoUi();
+    }
+
+    // ---------------- map list ----------------
+
+    private void RebuildMapRows()
+    {
+        _mapRows.Clear();
+        if (_project == null) return;
+        foreach (var m in _project.Maps) _mapRows.Add(new MapRow(m));
+        UpdateMapRowState();
+    }
+
+    private bool MapFilter(MapRow r)
+    {
+        string f = SearchBox?.Text.Trim() ?? "";
+        if (f.Length == 0) return true;
+        string hex = f.StartsWith("0x", StringComparison.OrdinalIgnoreCase) ? f[2..] : f;
+        return r.Map.Name.Contains(f, StringComparison.OrdinalIgnoreCase)
+            || r.Map.Folder.Contains(f, StringComparison.OrdinalIgnoreCase)
+            || r.Map.Description.Contains(f, StringComparison.OrdinalIgnoreCase)
+            || r.Address.Contains(hex, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private void UpdateMapRowState()
+    {
+        if (_project == null || Current == null) return;
+        var changes = Comparison != null && Comparison != Current
+            ? BinaryDiff.ChangedMaps(Comparison.Image, Current.Image, _project.Maps).ToDictionary(c => c.Map.Id)
+            : [];
+        foreach (var row in _mapRows)
+        {
+            bool ch = changes.TryGetValue(row.Map.Id, out var c);
+            row.Brush = ch ? Brushes.Crimson : row.Map.Folder == "Potential maps" ? Brushes.SlateGray : Brushes.Black;
+            row.Delta = ch ? c!.ChangedCells.ToString() : "";
+        }
+    }
+
+    private void SearchBox_TextChanged(object sender, TextChangedEventArgs e) => CollectionViewSource.GetDefaultView(_mapRows).Refresh();
+
+    private void MapList_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (MapList.SelectedItem is MapRow r) { Hex.HighlightedMap = r.Map; Hex.InvalidateVisual(); }
+    }
+
+    private void MapList_MouseDoubleClick(object sender, MouseButtonEventArgs e)
+    {
+        if (MapList.SelectedItem is MapRow r) OpenMap(r.Map);
+    }
+
+    private void MapList_KeyDown(object sender, KeyEventArgs e)
+    {
+        if (MapList.SelectedItem is not MapRow r) return;
+        if (e.Key == Key.Enter) { OpenMap(r.Map); e.Handled = true; }
+        else if (e.Key == Key.Delete) { DeleteMap(r.Map); e.Handled = true; }
+        else if (e.Key == Key.F2) { EditMap(r.Map); e.Handled = true; }
+    }
+
+    // ---------------- map documents ----------------
+
+    private void OpenMap(MapDefinition map)
+    {
+        if (_project == null || Current == null) return;
+        if (_openMaps.TryGetValue(map.Id, out var existing)) { Docs.SelectedItem = existing; return; }
+        var doc = new MapDocument(map);
+        doc.Table.Edited += OnEdited;
+        doc.Table.Status += s => StatusText.Text = s;
+        LoadDoc(doc);
+        var close = new Button { Style = (Style)FindResource("ToolButton"), Padding = new Thickness(3, 0, 3, 0), Margin = new Thickness(6, 0, 0, 0), Content = new TextBlock { Text = "", FontFamily = (FontFamily)FindResource("Icons"), FontSize = 9 } };
+        var header = new StackPanel { Orientation = Orientation.Horizontal };
+        header.Children.Add(new TextBlock { Text = map.Name, MaxWidth = 200, TextTrimming = TextTrimming.CharacterEllipsis });
+        header.Children.Add(close);
+        var tab = new TabItem { Header = header, Content = doc, Tag = map };
+        close.Click += (_, _) => CloseMapTab(tab);
+        header.MouseDown += (_, e) => { if (e.ChangedButton == MouseButton.Middle) CloseMapTab(tab); };
+        _openMaps[map.Id] = tab;
+        Docs.Items.Add(tab);
+        Docs.SelectedItem = tab;
+        // Focus once the tab content is actually in the visual tree, so Ctrl+A / typing go to the table straight away.
+        doc.Table.Loaded += (_, _) => Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Input, () => doc.Table.Focus());
+    }
+
+    private void LoadDoc(MapDocument doc)
+    {
+        if (Current == null) return;
+        var acc = new MapAccessor(Current.Image, doc.Map);
+        var orig = Comparison != null && Comparison != Current ? new MapAccessor(Comparison.Image, doc.Map) : null;
+        doc.Load(acc, orig, CurrentIsOriginal);
+    }
+
+    private void CloseMapTab(TabItem tab)
+    {
+        if (tab.Tag is MapDefinition m) _openMaps.Remove(m.Id);
+        Docs.Items.Remove(tab);
+    }
+
+    private void CloseTab_Click(object sender, RoutedEventArgs e)
+    {
+        if (Docs.SelectedItem is TabItem { Tag: MapDefinition } tab) CloseMapTab(tab);
+    }
+
+    private void Docs_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (e.OriginalSource != Docs) return;
+        if (ActiveDoc is { } d) { Hex.HighlightedMap = d.Map; d.Refresh(); }
+    }
+
+    private void RefreshMapTabHeader(MapDefinition map)
+    {
+        if (_openMaps.TryGetValue(map.Id, out var tab) && tab.Header is StackPanel sp && sp.Children[0] is TextBlock tb) tb.Text = map.Name;
+    }
+
+    // ---------------- changes panel ----------------
+
+    private void RefreshChanges()
+    {
+        var rows = new List<ChangeRow>();
+        if (_project != null && Current != null && Comparison != null && Current != Comparison)
+        {
+            int bytes = BinaryDiff.CountDifferentBytes(Comparison.Image.Span, Current.Image.Span);
+            foreach (var c in BinaryDiff.ChangedMaps(Comparison.Image, Current.Image, _project.Maps))
+                rows.Add(new ChangeRow(c.Map.Name, $"0x{c.Map.Address:X}", $"{c.ChangedCells} cells", $"max Δ {Controls.Text.Number(c.MaxAbsDelta)} {c.Map.Unit}".Trim(), c.Map.Address, c.Map.ByteLength, c.Map));
+            foreach (var r in BinaryDiff.UnmappedChanges(Comparison.Image, Current.Image, _project.Maps).Take(1000))
+            {
+                var cs = _project.Checksums.FirstOrDefault(b => r.Start < b.StoreAddress + b.ResultSize && b.StoreAddress < r.End);
+                rows.Add(new ChangeRow(cs != null ? $"Checksum: {cs.Name}" : "No map", $"0x{r.Start:X}", $"{r.Length} bytes", HexPreview(r), r.Start, r.Length, null));
+            }
+            ChangesHeader.Text = $"CHANGES  ·  {Current.Name} vs {Comparison.Name}  ·  {bytes:N0} bytes differ";
+        }
+        else ChangesHeader.Text = "CHANGES";
+        ChangesList.ItemsSource = rows;
+        UpdateMapRowState();
+        UpdateChecksumBadge();
+    }
+
+    private string HexPreview(DiffRange r)
+    {
+        int n = Math.Min(8, r.Length);
+        string a = Convert.ToHexString(Comparison!.Image.Span.Slice(r.Start, n));
+        string b = Convert.ToHexString(Current!.Image.Span.Slice(r.Start, n));
+        return $"{a} → {b}{(r.Length > n ? " …" : "")}";
+    }
+
+    private void ChangesList_MouseDoubleClick(object sender, MouseButtonEventArgs e)
+    {
+        if (ChangesList.SelectedItem is not ChangeRow row) return;
+        if (row.Map != null) OpenMap(row.Map);
+        else { Docs.SelectedItem = HexTab; Hex.GoTo(row.Offset, row.Length); Hex.Focus(); }
+    }
+
+    private void UpdateChecksumBadge()
+    {
+        if (_project == null || Current == null) { SetBadge("No project", "#F3F4F6", "#6B7280"); return; }
+        if (_project.Checksums.Count == 0) { SetBadge("No checksums defined", "#FEF3C7", "#92400E"); return; }
+        try
+        {
+            var res = ChecksumEngine.VerifyAll(Current.Image, _project.Checksums);
+            int bad = res.Count(r => !r.IsValid);
+            if (bad == 0) SetBadge($"✓ Checksums OK ({res.Count})", "#DCFCE7", "#166534");
+            else SetBadge($"✗ {bad}/{res.Count} checksums wrong", "#FEE2E2", "#991B1B");
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or ArgumentOutOfRangeException)
+        {
+            SetBadge("Checksum setup error", "#FFEDD5", "#9A3412");
+        }
+    }
+
+    private void SetBadge(string text, string bg, string fg)
+    {
+        ChecksumBadge.Text = text;
+        ChecksumPill.Background = (Brush)new BrushConverter().ConvertFromString(bg)!;
+        ChecksumBadge.Foreground = (Brush)new BrushConverter().ConvertFromString(fg)!;
+    }
+
+
+    // ---------------- toolbar: versions and operations ----------------
+
+    private void VersionBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_loading) return;
+        ShowVersion();
+    }
+
+    private void CompareBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_loading) return;
+        ShowVersion();
+    }
+
+    private void OpValue_KeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter) ApplyOp_Click(sender, e);
+    }
+
+    private void ApplyOp_Click(object sender, RoutedEventArgs e)
+    {
+        if (ActiveDoc is not { } doc || Current == null) { StatusText.Text = "Open a map first (double-click it in the list)."; return; }
+        if (CurrentIsOriginal) { StatusText.Text = "The original is read only. Select or create another version."; return; }
+        if (!FormWindow.TryParseDouble(OpValue.Text, out double v)) { StatusText.Text = "Enter a number."; return; }
+        var op = OpBox.SelectedIndex switch { 0 => CellOperation.Set, 1 => CellOperation.Add, 2 => CellOperation.Percent, _ => CellOperation.Multiply };
+        doc.Table.ApplyOperation(op, v);
+        doc.Table.Focus();
+    }
+
+    // ---------------- undo / redo ----------------
+
+    private void Undo_Click(object sender, RoutedEventArgs e)
+    {
+        if (History is { } h && h.Undo()) { OnEdited(); StatusText.Text = "Undone."; }
+    }
+
+    private void Redo_Click(object sender, RoutedEventArgs e)
+    {
+        if (History is { } h && h.Redo()) { OnEdited(); StatusText.Text = "Redone."; }
+    }
+
+    // ---------------- file menu ----------------
+
+    private void NewFromBinary_Click(object sender, RoutedEventArgs e)
+    {
+        if (!ConfirmDiscard()) return;
+        var dlg = new OpenFileDialog { Filter = BinaryFilter, Title = "Choose the original read" };
+        if (dlg.ShowDialog(this) == true) OpenAny(dlg.FileName, forceBinary: true);
+    }
+
+    private void OpenAny(string file, bool forceBinary = false)
+    {
+        try
+        {
+            if (!forceBinary && file.EndsWith(ProjectFile.Extension, StringComparison.OrdinalIgnoreCase))
+            {
+                LoadProject(ProjectFile.Load(file), file);
+                return;
+            }
+            var data = File.ReadAllBytes(file);
+            if (data.Length == 0) throw new InvalidDataException("The file is empty.");
+            LoadProject(Project.FromBinary(data, Path.GetFileNameWithoutExtension(file), Path.GetFileName(file)), null);
+            _dirty = true;
+            UpdateTitle();
+            StatusText.Text += "  Tip: Maps › Find potential maps, or Library › Find matches.";
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or System.Text.Json.JsonException)
+        {
+            MessageBox.Show(this, $"Could not open {Path.GetFileName(file)}:\n{ex.Message}", "TuneForge", MessageBoxButton.OK, MessageBoxImage.Error);
+        }
+    }
+
+    private void OnDrop(object sender, DragEventArgs e)
+    {
+        if (e.Data.GetData(DataFormats.FileDrop) is string[] { Length: > 0 } files && ConfirmDiscard()) OpenAny(files[0]);
+    }
+
+    private void Open_Click(object sender, RoutedEventArgs e)
+    {
+        if (!ConfirmDiscard()) return;
+        var dlg = new OpenFileDialog { Filter = ProjectFilter + "|" + BinaryFilter };
+        if (dlg.ShowDialog(this) == true) OpenAny(dlg.FileName);
+    }
+
+    private void BuildRecent()
+    {
+        RecentList.Items.Clear();
+        RecentMenu.Items.Clear();
+        foreach (var path in _settings.RecentFiles.Where(File.Exists))
+        {
+            var link = new Button { Style = (Style)FindResource("ToolButton"), HorizontalAlignment = HorizontalAlignment.Left, HorizontalContentAlignment = HorizontalAlignment.Left, Padding = new Thickness(6, 4, 6, 4) };
+            var sp = new StackPanel();
+            sp.Children.Add(new TextBlock { Text = Path.GetFileNameWithoutExtension(path), FontWeight = FontWeights.SemiBold, Foreground = (Brush)FindResource("Accent") });
+            sp.Children.Add(new TextBlock { Text = path, Foreground = Brushes.Gray, FontSize = 11 });
+            link.Content = sp;
+            string p = path;
+            link.Click += (_, _) => { if (ConfirmDiscard()) OpenAny(p); };
+            RecentList.Items.Add(link);
+            var mi = new MenuItem { Header = path.Replace("_", "__") };
+            mi.Click += (_, _) => { if (ConfirmDiscard()) OpenAny(p); };
+            RecentMenu.Items.Add(mi);
+        }
+        RecentMenu.IsEnabled = RecentMenu.Items.Count > 0;
+        if (RecentList.Items.Count == 0) RecentList.Items.Add(new TextBlock { Text = "No recent projects yet.", Foreground = Brushes.Gray });
+    }
+
+    private void Save_Click(object sender, RoutedEventArgs e) => SaveProject(false);
+
+    private void SaveAs_Click(object sender, RoutedEventArgs e) => SaveProject(true);
+
+    private bool SaveProject(bool askPath)
+    {
+        if (_project == null || !Require(Feature.Save)) return false;
+        ReadInfoForm();
+        string? path = _path;
+        if (askPath || path == null)
+        {
+            var dlg = new SaveFileDialog { Filter = ProjectFilter, FileName = SafeName(_project.Name) + ProjectFile.Extension };
+            if (dlg.ShowDialog(this) != true) return false;
+            path = dlg.FileName;
+        }
+        try
+        {
+            if (_settings.AutoChecksum && _project.Checksums.Count > 0)
+                foreach (var v in _project.Versions.Skip(1))
+                {
+                    using var step = (_histories.TryGetValue(v, out var h) ? h : null)?.Begin("Correct checksums");
+                    ChecksumEngine.FixAll(v.Image, _project.Checksums);
+                }
+            ProjectFile.Save(_project, path);
+            _path = path;
+            _dirty = false;
+            UpdateTitle();
+            RefreshChanges();
+            _settings.AddRecent(path);
+            BuildRecent();
+            DeleteAutosave();
+            StatusText.Text = $"Saved {Path.GetFileName(path)}.";
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            MessageBox.Show(this, $"Could not save:\n{ex.Message}", "TuneForge", MessageBoxButton.OK, MessageBoxImage.Error);
+            return false;
+        }
+    }
+
+    private static string SafeName(string s) => string.Concat(s.Select(c => Path.GetInvalidFileNameChars().Contains(c) ? '_' : c));
+
+    private void ExportBin_Click(object sender, RoutedEventArgs e)
+    {
+        if (_project == null || Current == null || !Require(Feature.Export)) return;
+        if (!CurrentIsOriginal)
+        {
+            if (_settings.AutoChecksum && _project.Checksums.Count > 0)
+            {
+                int n;
+                using (History?.Begin("Correct checksums")) n = ChecksumEngine.FixAll(Current.Image, _project.Checksums);
+                if (n > 0) OnEdited();
+            }
+            else if (_project.Checksums.Count == 0 &&
+                     MessageBox.Show(this, "No checksums are defined for this project. The exported file may be rejected by the ECU.\n\nExport anyway?",
+                         "Export", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes) return;
+        }
+        var dlg = new SaveFileDialog { Filter = BinaryFilter, FileName = SafeName($"{_project.Name}_{Current.Name}") + ".bin" };
+        if (dlg.ShowDialog(this) != true) return;
+        File.WriteAllBytes(dlg.FileName, Current.Image.ToArray());
+        StatusText.Text = $"Exported {Path.GetFileName(dlg.FileName)} (SHA-256 {Current.Image.Sha256()[..16]}…).";
+    }
+
+    private void ImportVersion_Click(object sender, RoutedEventArgs e)
+    {
+        if (_project == null) return;
+        var dlg = new OpenFileDialog { Filter = BinaryFilter, Title = "Import a modified file as a new version" };
+        if (dlg.ShowDialog(this) != true) return;
+        var data = File.ReadAllBytes(dlg.FileName);
+        if (data.Length != _project.Original.Image.Length &&
+            MessageBox.Show(this, $"This file is {data.Length:N0} bytes, the original is {_project.Original.Image.Length:N0}. Import anyway?", "Import", MessageBoxButton.YesNo) != MessageBoxResult.Yes)
+            return;
+        AddVersion(new ProjectVersion { Name = Path.GetFileNameWithoutExtension(dlg.FileName), Comment = $"Imported from {dlg.FileName}", Image = new BinaryImage(data) });
+    }
+
+    private void Exit_Click(object sender, RoutedEventArgs e) => Close();
+
+    // ---------------- find / go to ----------------
+
+    private void Find_Click(object sender, RoutedEventArgs e)
+    {
+        if (_project == null) return;
+        Docs.SelectedItem = HexTab;
+        FindBar.Visibility = Visibility.Visible;
+        FindText.Focus();
+        FindText.SelectAll();
+    }
+
+    private void CloseFind_Click(object sender, RoutedEventArgs e)
+    {
+        FindBar.Visibility = Visibility.Collapsed;
+        Hex.Focus();
+    }
+
+    private void FindText_KeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter) DoFind(!Keyboard.Modifiers.HasFlag(ModifierKeys.Shift));
+    }
+
+    private void FindNext_Click(object sender, RoutedEventArgs e) => DoFind(true);
+    private void FindPrev_Click(object sender, RoutedEventArgs e) => DoFind(false);
+
+    private void DoFind(bool forward)
+    {
+        if (_project == null) return;
+        if (FindBar.Visibility != Visibility.Visible || FindText.Text.Length == 0) { Find_Click(this, new RoutedEventArgs()); return; }
+        byte[]? pattern = ParsePattern(FindText.Text, FindMode.SelectedIndex, out string? error);
+        if (pattern == null) { FindResult.Text = error; return; }
+        Docs.SelectedItem = HexTab;
+        int hit = Hex.Find(pattern, forward);
+        FindResult.Text = hit < 0 ? "Not found." : $"Found at 0x{hit:X}{(MapAt(hit) is { Length: > 0 } m ? "  (" + m + ")" : "")}";
+    }
+
+    internal static byte[]? ParsePattern(string text, int mode, out string? error)
+    {
+        error = null;
+        try
+        {
+            switch (mode)
+            {
+                case 0:
+                    string hex = new string(text.Where(Uri.IsHexDigit).ToArray());
+                    if (hex.Length == 0 || hex.Length % 2 != 0) { error = "Enter whole bytes in hex, e.g. 03 E8 04 01."; return null; }
+                    return Convert.FromHexString(hex);
+                case 1:
+                    return Encoding.Latin1.GetBytes(text);
+                default:
+                    bool big = mode is 2 or 4;
+                    bool wide = mode >= 4;
+                    if (!FormWindow.TryParseInt(text, out int v)) { error = "Enter a number (decimal or 0x…)."; return null; }
+                    var b = wide ? BitConverter.GetBytes(v) : BitConverter.GetBytes((ushort)v);
+                    if (big == BitConverter.IsLittleEndian) Array.Reverse(b);
+                    return b;
+            }
+        }
+        catch (FormatException ex)
+        {
+            error = ex.Message;
+            return null;
+        }
+    }
+
+    private void GoTo_Click(object sender, RoutedEventArgs e)
+    {
+        if (_project == null || Current == null) return;
+        var s = InputWindow.Ask(this, "Go to address", "Address (hex: 0x…)", "0x" + Hex.Cursor_.ToString("X"));
+        if (s == null) return;
+        if (!FormWindow.TryParseInt(s, out int addr) || addr < 0 || addr >= Current.Image.Length) { StatusText.Text = $"'{s}' is not an address inside the binary."; return; }
+        Docs.SelectedItem = HexTab;
+        Hex.GoTo(addr);
+        Hex.Focus();
+    }
+
+    // ---------------- maps menu ----------------
+
+    private void NewMap_Click(object sender, RoutedEventArgs e)
+    {
+        if (_project == null || Current == null) return;
+        var (start, end) = Hex.Selection;
+        var map = new MapDefinition { Name = $"Map {_project.Maps.Count + 1}", Address = start, Folder = "My maps" };
+        if (end - start > 2) { map.Columns = Math.Min(16, (end - start) / 2); map.Rows = Math.Max(1, (end - start) / 2 / map.Columns); }
+        if (new MapPropertiesWindow(map, Current.Image.Length, "New map") { Owner = this }.ShowDialog() != true) return;
+        _project.Maps.Add(map);
+        _mapRows.Add(new MapRow(map));
+        _dirty = true;
+        Hex.InvalidateVisual();
+        OpenMap(map);
+        UpdateTitle();
+    }
+
+    private void EditMap_Click(object sender, RoutedEventArgs e)
+    {
+        if (SelectedMap is { } m) EditMap(m);
+    }
+
+    private void EditMap(MapDefinition map)
+    {
+        if (Current == null) return;
+        if (new MapPropertiesWindow(map, Current.Image.Length) { Owner = this }.ShowDialog() != true) return;
+        _dirty = true;
+        _mapRows.FirstOrDefault(r => r.Map == map)?.RefreshAll();
+        CollectionViewSource.GetDefaultView(_mapRows).Refresh();
+        RefreshMapTabHeader(map);
+        if (_openMaps.TryGetValue(map.Id, out var tab) && tab.Content is MapDocument d) LoadDoc(d);
+        Hex.InvalidateVisual();
+        RefreshChanges();
+        UpdateTitle();
+    }
+
+    private void DuplicateMap_Click(object sender, RoutedEventArgs e)
+    {
+        if (SelectedMap is not { } src || _project == null) return;
+        var copy = src.Clone();
+        copy.Name += " (copy)";
+        _project.Maps.Add(copy);
+        _mapRows.Add(new MapRow(copy));
+        _dirty = true;
+        OpenMap(copy);
+    }
+
+    private void DeleteMap_Click(object sender, RoutedEventArgs e)
+    {
+        if (SelectedMap is { } m) DeleteMap(m);
+    }
+
+    private void DeleteMap(MapDefinition map)
+    {
+        if (_project == null) return;
+        if (MessageBox.Show(this, $"Delete the definition of '{map.Name}'? The data in the binary is not changed.", "Delete map", MessageBoxButton.YesNo) != MessageBoxResult.Yes) return;
+        _project.Maps.Remove(map);
+        if (_mapRows.FirstOrDefault(r => r.Map == map) is { } row) _mapRows.Remove(row);
+        if (_openMaps.TryGetValue(map.Id, out var tab)) CloseMapTab(tab);
+        _dirty = true;
+        Hex.InvalidateVisual();
+        RefreshChanges();
+        UpdateTitle();
+    }
+
+    private void ResetMap_Click(object sender, RoutedEventArgs e)
+    {
+        if (SelectedMap is not { } map || _project == null || Current == null || CurrentIsOriginal) return;
+        using (History?.Begin($"Reset {map.Name}"))
+            Current.Image.WriteBytes(map.Address, _project.Original.Image.Span.Slice(map.Address, map.ByteLength));
+        OnEdited();
+    }
+
+    private void FindMaps_Click(object sender, RoutedEventArgs e)
+    {
+        if (_project == null || !Require(Feature.MapFinder)) return;
+        Mouse.OverrideCursor = Cursors.Wait;
+        List<FoundMap> found;
+        try { found = MapFinder.Find(_project.Original.Image, known: _project.Maps); }
+        finally { Mouse.OverrideCursor = null; }
+        if (found.Count == 0) { MessageBox.Show(this, "No new potential maps were found.", "Find maps"); return; }
+        foreach (var f in found)
+        {
+            f.Map.Description = $"{f.Map.Description} Confidence {f.Confidence} %.";
+            _project.Maps.Add(f.Map);
+            _mapRows.Add(new MapRow(f.Map));
+        }
+        _dirty = true;
+        UpdateMapRowState();
+        Hex.InvalidateVisual();
+        UpdateTitle();
+        Sidebar.SelectedIndex = 0;
+        SearchBox.Text = "";
+        StatusText.Text = $"{found.Count} potential maps added to the folder \"Potential maps\". Check axes and scaling, then rename or move them.";
+    }
+
+    private void ImportXdf_Click(object sender, RoutedEventArgs e)
+    {
+        var dlg = new OpenFileDialog { Filter = "TunerPro definition (*.xdf)|*.xdf" };
+        if (_project == null || dlg.ShowDialog(this) != true) return;
+        RunImport(() => XdfImporter.Load(dlg.FileName), Path.GetFileName(dlg.FileName));
+    }
+
+    private void ImportA2l_Click(object sender, RoutedEventArgs e)
+    {
+        var dlg = new OpenFileDialog { Filter = "ASAP2 description (*.a2l)|*.a2l" };
+        if (_project == null || dlg.ShowDialog(this) != true) return;
+        int len = _project.Original.Image.Length;
+        RunImport(() => A2lImporter.Load(dlg.FileName, new A2lImporter.Options { ImageLength = len }), Path.GetFileName(dlg.FileName));
+    }
+
+    private void RunImport(Func<ImportResult> import, string name)
+    {
+        try
+        {
+            Mouse.OverrideCursor = Cursors.Wait;
+            var result = import();
+            int len = _project!.Original.Image.Length;
+            var inside = result.Maps.Where(m => m.Address >= 0 && m.EndAddress <= len).ToList();
+            int outside = result.Maps.Count - inside.Count;
+            var existing = _project.Maps.Select(m => (m.Address, m.Name)).ToHashSet();
+            var added = inside.Where(m => !existing.Contains((m.Address, m.Name))).ToList();
+            _project.Maps.AddRange(added);
+            foreach (var m in added) _mapRows.Add(new MapRow(m));
+            _dirty = true;
+            UpdateMapRowState();
+            Hex.InvalidateVisual();
+            UpdateTitle();
+            var msg = $"{added.Count} maps imported from {name}.";
+            if (inside.Count - added.Count > 0) msg += $"\n{inside.Count - added.Count} already existed.";
+            if (outside > 0) msg += $"\n{outside} lie outside this binary and were skipped.";
+            if (result.Warnings.Count > 0) msg += $"\n\n{result.Warnings.Count} warning(s):\n" + string.Join("\n", result.Warnings.Take(15)) + (result.Warnings.Count > 15 ? "\n…" : "");
+            MessageBox.Show(this, msg, "Import", MessageBoxButton.OK, result.Warnings.Count > 0 ? MessageBoxImage.Warning : MessageBoxImage.Information);
+        }
+        catch (Exception ex) when (ex is IOException or FormatException or System.Xml.XmlException or InvalidDataException)
+        {
+            MessageBox.Show(this, $"Import failed:\n{ex.Message}", "Import", MessageBoxButton.OK, MessageBoxImage.Error);
+        }
+        finally
+        {
+            Mouse.OverrideCursor = null;
+        }
+    }
+
+    // ---------------- versions ----------------
+
+    private void AddVersion(ProjectVersion v)
+    {
+        _project!.Versions.Add(v);
+        RefreshVersionBoxes(v);
+        _dirty = true;
+        UpdateTitle();
+    }
+
+    private void RefreshVersionBoxes(ProjectVersion select)
+    {
+        var cmp = Comparison;
+        _loading = true;
+        VersionBox.ItemsSource = null;
+        VersionBox.ItemsSource = _project!.Versions;
+        CompareBox.ItemsSource = null;
+        CompareBox.ItemsSource = _project.Versions;
+        VersionBox.SelectedItem = select;
+        CompareBox.SelectedItem = cmp != null && _project.Versions.Contains(cmp) && cmp != select ? cmp : _project.Original;
+        _loading = false;
+        ShowVersion();
+    }
+
+    private void RefreshVersionList()
+    {
+        if (_project == null) { VersionList.ItemsSource = null; return; }
+        var orig = _project.Original.Image;
+        _loading = true;
+        VersionList.ItemsSource = _project.Versions.Select(v => new VersionRow(v, v.Name, v.Created.LocalDateTime.ToString("dd.MM.yy HH:mm"),
+            v == _project.Original ? "—" : $"{BinaryDiff.CountDifferentBytes(orig.Span, v.Image.Span):N0} B", v.Comment)).ToList();
+        VersionList.SelectedItem = ((IEnumerable<VersionRow>)VersionList.ItemsSource).FirstOrDefault(r => r.Version == Current);
+        _loading = false;
+    }
+
+    private void VersionList_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_loading || VersionList.SelectedItem is not VersionRow r || r.Version == Current) return;
+        VersionBox.SelectedItem = r.Version;
+    }
+
+    private void NewVersion_Click(object sender, RoutedEventArgs e)
+    {
+        if (_project == null || Current == null) return;
+        var name = InputWindow.Ask(this, "New version", "Name", $"Version {_project.Versions.Count}");
+        if (string.IsNullOrEmpty(name)) return;
+        AddVersion(new ProjectVersion { Name = name, Image = Current.Image.Clone(), Comment = $"Based on {Current.Name}" });
+    }
+
+    private void RenameVersion_Click(object sender, RoutedEventArgs e)
+    {
+        if (_project == null || Current == null || CurrentIsOriginal) return;
+        var name = InputWindow.Ask(this, "Rename version", "Name", Current.Name);
+        if (string.IsNullOrEmpty(name)) return;
+        Current.Name = name;
+        RefreshVersionBoxes(Current);
+        _dirty = true;
+        UpdateTitle();
+    }
+
+    private void CommentVersion_Click(object sender, RoutedEventArgs e)
+    {
+        if (_project == null || Current == null) return;
+        var c = InputWindow.Ask(this, "Version comment", "Comment", Current.Comment);
+        if (c == null) return;
+        Current.Comment = c;
+        RefreshVersionList();
+        _dirty = true;
+        UpdateTitle();
+    }
+
+    private void DeleteVersion_Click(object sender, RoutedEventArgs e)
+    {
+        if (_project == null || Current == null) return;
+        if (CurrentIsOriginal) { MessageBox.Show(this, "The original cannot be deleted.", "Versions"); return; }
+        if (MessageBox.Show(this, $"Delete version '{Current.Name}'? This cannot be undone.", "Versions", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes) return;
+        _histories.Remove(Current);
+        _project.Versions.Remove(Current);
+        RefreshVersionBoxes(_project.Versions[^1]);
+        _dirty = true;
+        UpdateTitle();
+    }
+
+    // ---------------- checksums ----------------
+
+    private void Checksums_Click(object sender, RoutedEventArgs e)
+    {
+        if (_project == null || Current == null) return;
+        var w = new ChecksumWindow(_project.Checksums, Current.Image, _project.Original.Image, Presets) { Owner = this };
+        using (History?.Begin("Correct checksums")) w.ShowDialog();
+        if (w.Changed) OnEdited();
+        UpdateChecksumBadge();
+    }
+
+    private void FixChecksums_Click(object sender, RoutedEventArgs e)
+    {
+        if (_project == null || Current == null) return;
+        if (CurrentIsOriginal) { StatusText.Text = "The original is not modified."; return; }
+        try
+        {
+            int n;
+            using (History?.Begin("Correct checksums")) n = ChecksumEngine.FixAll(Current.Image, _project.Checksums);
+            StatusText.Text = n == 0 ? "All checksums already correct." : $"{n} checksum(s) corrected.";
+            if (n > 0) OnEdited();
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or ArgumentOutOfRangeException)
+        {
+            MessageBox.Show(this, ex.Message, "Checksums", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+    }
+
+    private void AutoChecksum_Click(object sender, RoutedEventArgs e)
+    {
+        _settings.AutoChecksum = AutoChecksumItem.IsChecked;
+        _settings.Save();
+    }
+
+    // ---------------- library ----------------
+
+    private TuneLibrary? Library
+    {
+        get
+        {
+            if (!Require(Feature.Library)) return null;
+            if (_library != null && _library.Folder == _settings.LibraryFolder) return _library;
+            try { return _library = TuneLibrary.Open(_settings.LibraryFolder); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
+            {
+                MessageBox.Show(this, $"The library at {_settings.LibraryFolder} could not be opened:\n{ex.Message}", "Library", MessageBoxButton.OK, MessageBoxImage.Error);
+                return null;
+            }
+        }
+    }
+
+    private void LibFind_Click(object sender, RoutedEventArgs e)
+    {
+        if (_project == null || Library is not { } lib) return;
+        Sidebar.SelectedIndex = 3; // Library tab
+        Mouse.OverrideCursor = Cursors.Wait;
+        try
+        {
+            var matches = lib.FindMatches(_project.Original.Image.ToArray(), _project.Info.EcuName, _project.Info.SoftwareNumber);
+            LibMatches.ItemsSource = matches.Select(m => new LibRow(m, m.Score == 100 ? "100 %" : $"{m.Score} %",
+                m.Score >= 95 ? Brushes.ForestGreen : m.Score >= 80 ? Brushes.DarkGoldenrod : Brushes.Gray,
+                m.Entry.Title, m.Entry.OptionsText)).ToList();
+            LibResult.Text = matches.Count == 0
+                ? $"No similar originals among {lib.Entries.Count} library entries."
+                : $"{matches.Count} match(es) among {lib.Entries.Count} entries. Select one and apply it.";
+            if (matches.Count > 0) LibMatches.SelectedIndex = 0;
+        }
+        finally { Mouse.OverrideCursor = null; }
+    }
+
+    private void LibApply_Click(object sender, RoutedEventArgs e)
+    {
+        if (_project == null || Library is not { } lib) return;
+        if (LibMatches.SelectedItem is not LibRow row) { LibResult.Text = "Find matches first, then select one."; return; }
+        // Checksum locations that are verified on this original are recalculated afterwards, so they must not block the patch.
+        var setup = ChecksumSetupForOriginal();
+        var result = lib.TryApply(row.Match.Entry, _project.Original.Image.ToArray(), setup.SelectMany(BatchProcessor.StoreRanges));
+        if (!result.Ok)
+        {
+            LibResult.Text = "Not applied: " + result.Reason;
+            MessageBox.Show(this, $"The tune '{row.Match.Entry.Title}' cannot be applied safely to this original:\n\n{result.Reason}\n\nIt has to be tuned by hand (you can still compare against it by importing the library file as a version).",
+                "Library", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+        var v = new ProjectVersion { Name = $"Library: {row.Match.Entry.Title}", Comment = $"Applied from library ({row.Match.Label}, {row.Match.Score} %). {result.Reason}", Image = new BinaryImage(result.Data!) };
+        AddVersion(v);
+        if (setup.Count > 0)
+        {
+            using (History?.Begin("Correct checksums")) ChecksumEngine.FixAll(v.Image, setup);
+            OnEdited();
+        }
+        lib.MarkUsed(row.Match.Entry);
+        LibResult.Text = $"Applied: {result.Ranges} region(s), {result.Bytes:N0} bytes. Review the changes below before delivering.";
+    }
+
+    private void LibAdd_Click(object sender, RoutedEventArgs e)
+    {
+        if (_project == null || Current == null || Library is not { } lib) return;
+        if (CurrentIsOriginal) { MessageBox.Show(this, "Select the tuned version first — the library stores original → tuned pairs.", "Library"); return; }
+        if (Current.Image.Length != _project.Original.Image.Length) { MessageBox.Show(this, "The version must have the same size as the original.", "Library"); return; }
+        ReadInfoForm();
+        var i = _project.Info;
+        var entry = new LibraryEntry
+        {
+            Title = $"{_project.Name} {Current.Name}".Trim(),
+            Vehicle = string.Join(" ", new[] { i.Make, i.Model, i.Engine }.Where(s => s.Length > 0)),
+            Ecu = i.EcuName,
+            HardwareNumber = i.HardwareNumber,
+            SoftwareNumber = i.SoftwareNumber,
+        };
+        if (new LibraryEntryWindow(entry) { Owner = this }.ShowDialog() != true) return;
+        try
+        {
+            var stored = lib.Add(_project.Original.Image.ToArray(), Current.Image.ToArray(), entry);
+            StatusText.Text = stored == entry ? $"Added '{entry.Title}' to the library ({lib.Entries.Count} entries)." : $"This exact pair is already in the library as '{stored.Title}'.";
+        }
+        catch (Exception ex) when (ex is ArgumentException or IOException or UnauthorizedAccessException)
+        {
+            MessageBox.Show(this, ex.Message, "Library", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+    }
+
+    private void LibManage_Click(object sender, RoutedEventArgs e)
+    {
+        if (Library is { } lib) new LibraryManagerWindow(lib) { Owner = this }.ShowDialog();
+    }
+
+    private void LibFolder_Click(object sender, RoutedEventArgs e)
+    {
+        var dlg = new OpenFolderDialog { Title = "Choose the tuning library folder (can be a shared network folder)", InitialDirectory = _settings.LibraryFolder };
+        if (dlg.ShowDialog(this) != true) return;
+        _settings.LibraryFolder = dlg.FolderName;
+        _settings.Save();
+        _library = null;
+        LibFolderText.Text = "Library: " + _settings.LibraryFolder;
+        StatusText.Text = $"Library folder set to {dlg.FolderName}.";
+    }
+
+    // ---------------- command palette ----------------
+
+    private void Palette_Click(object sender, RoutedEventArgs e)
+    {
+        _paletteAll = BuildPaletteItems();
+        PaletteOverlay.Visibility = Visibility.Visible;
+        PaletteText.Text = "";
+        FilterPalette();
+        Dispatcher.BeginInvoke(() => PaletteText.Focus());
+    }
+
+    private List<PaletteItem> BuildPaletteItems()
+    {
+        var items = new List<PaletteItem>
+        {
+            new("New project from binary", "Ctrl+N", "", () => NewFromBinary_Click(this, new())),
+            new("Open project", "Ctrl+O", "", () => Open_Click(this, new())),
+        };
+        if (_project != null)
+        {
+            items.AddRange(
+            [
+                new("Save", "Ctrl+S", "", () => Save_Click(this, new())),
+                new("Export current version as .bin", "", "", () => ExportBin_Click(this, new())),
+                new("Undo", "Ctrl+Z", "", () => Undo_Click(this, new())),
+                new("Redo", "Ctrl+Y", "", () => Redo_Click(this, new())),
+                new("Find in binary", "Ctrl+F", "", () => Find_Click(this, new())),
+                new("Go to address", "Ctrl+G", "", () => GoTo_Click(this, new())),
+                new("New map at hex cursor", "K", "", () => NewMap_Click(this, new())),
+                new("Find potential maps", "", "", () => FindMaps_Click(this, new())),
+                new("Import TunerPro XDF", "", "", () => ImportXdf_Click(this, new())),
+                new("Import A2L", "", "", () => ImportA2l_Click(this, new())),
+                new("New version", "", "", () => NewVersion_Click(this, new())),
+                new("Manage checksums", "", "", () => Checksums_Click(this, new())),
+                new("Correct checksums now", "", "", () => FixChecksums_Click(this, new())),
+                new("Library: find matches", "", "", () => LibFind_Click(this, new())),
+                new("Library: add current version", "", "", () => LibAdd_Click(this, new())),
+                new("Batch processing", "", "", () => Batch_Click(this, new())),
+                new("Checksums: auto-detect / presets", "", "", () => Checksums_Click(this, new())),
+                new("Show hex view", "", "", () => Docs.SelectedItem = HexTab),
+                new("Show project details", "", "", () => Docs.SelectedItem = InfoTab),
+            ]);
+            items.AddRange(_project.Maps.Select(m => new PaletteItem(m.Name, $"{m.Folder}  0x{m.Address:X}", "", () => OpenMap(m))));
+        }
+        return items;
+    }
+
+    private void FilterPalette()
+    {
+        string q = PaletteText.Text.Trim();
+        var list = q.Length == 0
+            ? _paletteAll.Take(60).ToList()
+            : _paletteAll.Select(i => (i, s: FuzzyScore(i.Title + " " + i.Hint, q))).Where(t => t.s > 0).OrderByDescending(t => t.s).Take(60).Select(t => t.i).ToList();
+        PaletteList.ItemsSource = list;
+        if (list.Count > 0) PaletteList.SelectedIndex = 0;
+    }
+
+    /// <summary>Subsequence match: every query character must appear in order. Contiguous and word-start hits score higher.</summary>
+    internal static int FuzzyScore(string text, string query)
+    {
+        int ti = 0, score = 0, run = 0;
+        string t = text.ToLowerInvariant(), q = query.ToLowerInvariant();
+        if (t.Contains(q)) return 1000 - t.IndexOf(q, StringComparison.Ordinal);
+        foreach (char c in q)
+        {
+            if (c == ' ') continue;
+            int found = t.IndexOf(c, ti);
+            if (found < 0) return 0;
+            run = found == ti ? run + 1 : 0;
+            score += 1 + run * 3 + (found == 0 || !char.IsLetterOrDigit(t[found - 1]) ? 5 : 0);
+            ti = found + 1;
+        }
+        return score;
+    }
+
+    private void PaletteText_TextChanged(object sender, TextChangedEventArgs e) => FilterPalette();
+
+    private void PaletteText_PreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        int n = PaletteList.Items.Count;
+        switch (e.Key)
+        {
+            case Key.Down when n > 0:
+                PaletteList.SelectedIndex = (PaletteList.SelectedIndex + 1) % n;
+                PaletteList.ScrollIntoView(PaletteList.SelectedItem);
+                e.Handled = true;
+                break;
+            case Key.Up when n > 0:
+                PaletteList.SelectedIndex = (PaletteList.SelectedIndex - 1 + n) % n;
+                PaletteList.ScrollIntoView(PaletteList.SelectedItem);
+                e.Handled = true;
+                break;
+            case Key.Enter:
+                RunPaletteSelection();
+                e.Handled = true;
+                break;
+            case Key.Escape:
+                ClosePalette();
+                e.Handled = true;
+                break;
+        }
+    }
+
+    private void PaletteList_MouseDoubleClick(object sender, MouseButtonEventArgs e) => RunPaletteSelection();
+
+    private void RunPaletteSelection()
+    {
+        if (PaletteList.SelectedItem is not PaletteItem item) return;
+        ClosePalette();
+        item.Run();
+    }
+
+    private void ClosePalette() => PaletteOverlay.Visibility = Visibility.Collapsed;
+
+    private void PaletteOverlay_MouseDown(object sender, MouseButtonEventArgs e) => ClosePalette();
+
+    private void PaletteBox_MouseDown(object sender, MouseButtonEventArgs e) => e.Handled = true;
+
+    // ---------------- project info tab ----------------
+
+    private readonly Dictionary<string, TextBox> _info = [];
+
+    private static readonly (string Key, string Label)[] InfoFields =
+    [
+        ("Name", "Project name"), ("VehicleType", "Vehicle type"), ("Make", "Make"), ("Model", "Model"), ("Engine", "Engine"),
+        ("EcuManufacturer", "ECU manufacturer"), ("EcuName", "ECU"), ("HardwareNumber", "Hardware number"),
+        ("SoftwareNumber", "Software number"), ("Customer", "Customer"), ("Notes", "Notes"),
+    ];
+
+    private void BuildInfoForm()
+    {
+        int row = 0;
+        foreach (var (key, label) in InfoFields)
+        {
+            InfoGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            var l = new TextBlock { Text = label, Margin = new Thickness(0, 6, 8, 6), VerticalAlignment = VerticalAlignment.Top, Foreground = (Brush)FindResource("Muted") };
+            var t = new TextBox { Margin = new Thickness(0, 3, 0, 3), Padding = new Thickness(4) };
+            if (key == "Notes") { t.AcceptsReturn = true; t.TextWrapping = TextWrapping.Wrap; t.MinHeight = 110; }
+            t.TextChanged += (_, _) => { if (!_loading && _project != null) { _dirty = true; UpdateTitle(); } };
+            Grid.SetRow(l, row);
+            Grid.SetRow(t, row);
+            Grid.SetColumn(t, 1);
+            InfoGrid.Children.Add(l);
+            InfoGrid.Children.Add(t);
+            _info[key] = t;
+            row++;
+        }
+    }
+
+    private void FillInfoForm()
+    {
+        if (_project == null) return;
+        _loading = true;
+        var i = _project.Info;
+        _info["Name"].Text = _project.Name;
+        _info["VehicleType"].Text = i.VehicleType; _info["Make"].Text = i.Make; _info["Model"].Text = i.Model; _info["Engine"].Text = i.Engine;
+        _info["EcuManufacturer"].Text = i.EcuManufacturer; _info["EcuName"].Text = i.EcuName; _info["HardwareNumber"].Text = i.HardwareNumber;
+        _info["SoftwareNumber"].Text = i.SoftwareNumber; _info["Customer"].Text = i.Customer; _info["Notes"].Text = i.Notes;
+        _loading = false;
+    }
+
+    private void ReadInfoForm()
+    {
+        if (_project == null) return;
+        var i = _project.Info;
+        if (_info["Name"].Text.Trim().Length > 0) _project.Name = _info["Name"].Text.Trim();
+        i.VehicleType = _info["VehicleType"].Text; i.Make = _info["Make"].Text; i.Model = _info["Model"].Text; i.Engine = _info["Engine"].Text;
+        i.EcuManufacturer = _info["EcuManufacturer"].Text; i.EcuName = _info["EcuName"].Text; i.HardwareNumber = _info["HardwareNumber"].Text;
+        i.SoftwareNumber = _info["SoftwareNumber"].Text; i.Customer = _info["Customer"].Text; i.Notes = _info["Notes"].Text;
+    }
+
+    // ---------------- help ----------------
+
+    private void Shortcuts_Click(object sender, RoutedEventArgs e) => MessageBox.Show(this,
+        "General\n" +
+        "  Ctrl+P                   command palette (maps and commands)\n" +
+        "  Ctrl+Z / Ctrl+Y          undo / redo\n" +
+        "  Ctrl+F, F3, Shift+F3     find in binary, next, previous\n" +
+        "  Ctrl+G                   go to address\n" +
+        "  Ctrl+W                   close map tab\n\n" +
+        "Map table\n" +
+        "  type a number + Enter    set selected cells\n" +
+        "  + / −  (Shift = ×10)     one raw step up/down\n" +
+        "  Shift+arrows / drag      select cells\n" +
+        "  Ctrl+A / Ctrl+C / Ctrl+V select all / copy / paste (WinOLS & Excel text)\n\n" +
+        "Hex view\n" +
+        "  0–9, A–F                 overwrite byte\n" +
+        "  K                        new map at cursor / selection\n\n" +
+        "Map list\n" +
+        "  Enter / double-click     open map    F2 properties    Del delete",
+        "Keyboard shortcuts");
+
+    private void About_Click(object sender, RoutedEventArgs e) => MessageBox.Show(this,
+        $"TuneForge {typeof(MainWindow).Assembly.GetName().Version?.ToString(3)}\nECU calibration editor (development build).\n\nWorking name — product name to be decided.",
+        "About TuneForge");
+}
+
+
