@@ -186,7 +186,7 @@ public static class XdfImporter
         {
             var s = LinearExpression.ToScaling(eq);
             if (s != null) return s;
-            result.Warnings.Add($"'{name}': non-linear formula '{eq}' imported as raw values.");
+            return Scaling.Identity with { Formula = eq }; // non-linear: kept as a formula
         }
         catch (FormatException)
         {

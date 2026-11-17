@@ -56,6 +56,39 @@ public sealed class MapAccessor(BinaryImage image, MapDefinition map)
         }
     }
 
+    /// <summary>
+    /// Moves each cell by whole raw steps (the +/− keys). Works for any scaling, including tables and rational functions.
+    /// Cells that would leave the map's Min/Max are left alone.
+    /// </summary>
+    public void StepRaw(IEnumerable<(int Row, int Col)> cells, int delta)
+    {
+        using var step = Image.History?.Begin($"{(delta > 0 ? "+" : "")}{delta} step on {Map.Name}");
+        foreach (var (r, c) in cells)
+        {
+            double raw = GetRaw(r, c);
+            double next = Map.CellType == Binary.CellType.Float32 ? raw + delta * Math.Max(Math.Abs(raw) * 1e-3, 1e-3) : raw + delta;
+            double phys = Map.Scaling.ToPhysical(next);
+            if ((Map.Min is { } mn && phys < mn) || (Map.Max is { } mx && phys > mx)) continue;
+            Image.WriteRaw(Map.CellOffset(r, c), Map.CellType, Map.Endianness, next);
+        }
+    }
+
+    /// <summary>
+    /// Writes one axis point (physical value) into the image. Only axes stored in the image can be edited this way;
+    /// returns false for fixed or index axes. Returns the value actually stored otherwise.
+    /// </summary>
+    public double? SetAxisValue(bool xAxis, int index, double physical)
+    {
+        var axis = xAxis ? Map.XAxis : Map.YAxis;
+        int count = xAxis ? Map.Columns : Map.Rows;
+        if (axis.Source != AxisSource.Image || (uint)index >= (uint)count) return null;
+        int addr = axis.Address + index * axis.CellType.Size();
+        if (!Image.Contains(addr, axis.CellType.Size())) return null;
+        using var step = Image.History?.Begin($"{(xAxis ? "X" : "Y")} axis point {index + 1} of {Map.Name}");
+        Image.WriteRaw(addr, axis.CellType, axis.Endianness, axis.Scaling.ToRaw(physical));
+        return axis.Scaling.ToPhysical(Image.ReadRaw(addr, axis.CellType, axis.Endianness));
+    }
+
     private double[] ReadAxis(AxisDefinition axis, int count)
     {
         var values = new double[count];

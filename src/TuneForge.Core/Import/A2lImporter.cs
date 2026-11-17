@@ -7,7 +7,8 @@ namespace TuneForge.Core.Import;
 
 /// <summary>
 /// Imports CHARACTERISTIC definitions (VALUE, CURVE, MAP, VAL_BLK) from ASAM MCD-2 MC (A2L) files.
-/// Supported: RECORD_LAYOUT FNC_VALUES / AXIS_PTS_X|Y, COMPU_METHOD IDENTICAL / LINEAR / RAT_FUNC (linear subset),
+/// Supported: RECORD_LAYOUT FNC_VALUES / AXIS_PTS_X|Y / NO_AXIS_PTS_X|Y (counts read from the image when one is given),
+/// STATIC_RECORD_LAYOUT, COMPU_METHOD IDENTICAL / LINEAR / RAT_FUNC / TAB_INTP / TAB_NOINTP (COMPU_TAB) / TAB_VERB (raw),
 /// AXIS_DESCR STD_AXIS / COM_AXIS (via AXIS_PTS) / FIX_AXIS (PAR, PAR_DIST, PAR_LIST), BYTE_ORDER.
 /// </summary>
 public static class A2lImporter
@@ -19,12 +20,19 @@ public static class A2lImporter
 
         /// <summary>Image length, used for automatic address offset detection.</summary>
         public int ImageLength { get; set; }
+
+        /// <summary>
+        /// The binary the A2L describes. When given, axis point counts stored in the image (NO_AXIS_PTS_X/Y) are read,
+        /// so maps get their actual size and the elements behind a short axis land at the right address.
+        /// </summary>
+        public BinaryImage? Image { get; set; }
     }
 
     private sealed record Layout(CellType FncType, bool ColumnMajor, CellType? AxisXType, CellType? AxisYType,
-        List<(int Pos, string Kind, CellType Type)> Items);
+        List<(int Pos, string Kind, CellType Type)> Items, bool Static);
 
-    private sealed record Compu(Scaling Scaling, string Unit, bool Linear);
+    /// <summary>Supported = the conversion is represented exactly (otherwise raw values are shown).</summary>
+    private sealed record Compu(Scaling Scaling, string Unit, bool Supported, string Kind = "");
 
     private sealed record AxisPts(long Address, string Layout, string Conversion, int MaxPoints);
 
@@ -43,7 +51,8 @@ public static class A2lImporter
             if (mc.FindValue("BYTE_ORDER") is { } bo) defaultEndian = ParseByteOrder(bo, Endianness.Big);
 
         var layouts = all.Where(b => b.Keyword == "RECORD_LAYOUT").GroupBy(b => b.Arg(0)).ToDictionary(g => g.Key, g => ParseLayout(g.First()));
-        var compus = all.Where(b => b.Keyword == "COMPU_METHOD").GroupBy(b => b.Arg(0)).ToDictionary(g => g.Key, g => ParseCompu(g.First()));
+        var tabs = all.Where(b => b.Keyword is "COMPU_TAB" or "COMPU_VTAB").GroupBy(b => b.Arg(0)).ToDictionary(g => g.Key, g => g.First());
+        var compus = all.Where(b => b.Keyword == "COMPU_METHOD").GroupBy(b => b.Arg(0)).ToDictionary(g => g.Key, g => ParseCompu(g.First(), tabs));
         var axisPts = all.Where(b => b.Keyword == "AXIS_PTS").GroupBy(b => b.Arg(0)).ToDictionary(g => g.Key, g => new AxisPts(
             ParseLong(g.First().Arg(2)), g.First().Arg(4), g.First().Arg(6), (int)ParseLong(g.First().Arg(7))));
         var groups = new Dictionary<string, string>();
@@ -65,7 +74,7 @@ public static class A2lImporter
                 string layoutName = ch.Arg(4), conv = ch.Arg(6);
                 if (!layouts.TryGetValue(layoutName, out var layout)) throw new FormatException($"unknown RECORD_LAYOUT {layoutName}");
                 var compu = compus.GetValueOrDefault(conv) ?? new Compu(Scaling.Identity, "", true);
-                if (!compu.Linear) result.Warnings.Add($"'{name}': non-linear COMPU_METHOD {conv} imported as raw values.");
+                if (!compu.Supported) result.Warnings.Add($"'{name}': COMPU_METHOD {conv} ({compu.Kind}) is not supported; raw values are shown.");
 
                 var map = new MapDefinition
                 {
@@ -102,14 +111,32 @@ public static class A2lImporter
                         continue;
                 }
 
-                // Element offsets inside the record (counts, inline axis points, values) in RECORD_LAYOUT position order.
-                var offsets = RecordOffsets(layout, map.Columns, map.Rows);
                 int baseAddr = checked((int)(address - offset));
+                int maxX = map.Columns, maxY = map.Rows;
+
+                // Actual axis sizes stored in the image (NO_AXIS_PTS_X/Y). Their own offsets never depend on the sizes
+                // as long as the counts come first, which is how ECUs lay them out; iterate once to be safe.
+                if (options.Image is { } img && type is "CURVE" or "MAP")
+                {
+                    for (int pass = 0; pass < 2; pass++)
+                    {
+                        var o = RecordOffsets(layout, layout.Static ? maxX : map.Columns, layout.Static ? maxY : map.Rows);
+                        if (ReadCount(img, layout, "NO_AXIS_PTS_X", baseAddr + o.GetValueOrDefault("NO_AXIS_PTS_X"), map.Endianness, maxX) is int nx)
+                            map.Columns = nx;
+                        if (type == "MAP" && ReadCount(img, layout, "NO_AXIS_PTS_Y", baseAddr + o.GetValueOrDefault("NO_AXIS_PTS_Y"), map.Endianness, maxY) is int ny)
+                            map.Rows = ny;
+                    }
+                    if (layout.Static && map.Rows > 1 && map.Columns > 1 && (map.Columns != maxX || map.Rows != maxY))
+                        result.Warnings.Add($"'{name}': static record layout with {map.Columns}x{map.Rows} of {maxX}x{maxY} used; values beyond the first row may be misplaced.");
+                }
+
+                // Element offsets inside the record (counts, inline axis points, values) in RECORD_LAYOUT position order.
+                var offsets = RecordOffsets(layout, layout.Static ? maxX : map.Columns, layout.Static ? maxY : map.Rows);
                 map.Address = baseAddr + offsets.GetValueOrDefault("FNC_VALUES");
                 if (axes.Count > 0)
-                    map.XAxis = ReadAxis(axes[0], layout.AxisXType, baseAddr + offsets.GetValueOrDefault("AXIS_PTS_X"), map.Endianness, compus, axisPts, layouts, offset);
+                    map.XAxis = ReadAxis(axes[0], layout.AxisXType, baseAddr + offsets.GetValueOrDefault("AXIS_PTS_X"), map.Endianness, compus, axisPts, layouts, offset, result, name);
                 if (axes.Count > 1 && type == "MAP")
-                    map.YAxis = ReadAxis(axes[1], layout.AxisYType, baseAddr + offsets.GetValueOrDefault("AXIS_PTS_Y"), map.Endianness, compus, axisPts, layouts, offset);
+                    map.YAxis = ReadAxis(axes[1], layout.AxisYType, baseAddr + offsets.GetValueOrDefault("AXIS_PTS_Y"), map.Endianness, compus, axisPts, layouts, offset, result, name);
                 if (options.ImageLength > 0 && map.EndAddress > options.ImageLength)
                     result.Warnings.Add($"'{name}' (0x{map.Address:X}) lies outside the image.");
                 result.Maps.Add(map);
@@ -143,11 +170,22 @@ public static class A2lImporter
         return result;
     }
 
+    /// <summary>Reads an axis point count stored in the image; null if the layout has none or the value is implausible.</summary>
+    private static int? ReadCount(BinaryImage img, Layout layout, string kind, int address, Endianness endian, int max)
+    {
+        var item = layout.Items.FirstOrDefault(i => i.Kind == kind);
+        if (item.Kind == null || address < 0 || address + item.Type.Size() > img.Length) return null;
+        double n = img.ReadRaw(address, item.Type, endian);
+        return n >= 1 && n <= max && n == Math.Floor(n) ? (int)n : null;
+    }
+
     private static AxisDefinition ReadAxis(Block ad, CellType? layoutAxisType, int inlineAddress, Endianness endian,
-        Dictionary<string, Compu> compus, Dictionary<string, AxisPts> axisPts, Dictionary<string, Layout> layouts, long offset)
+        Dictionary<string, Compu> compus, Dictionary<string, AxisPts> axisPts, Dictionary<string, Layout> layouts, long offset,
+        ImportResult result, string owner)
     {
         string attr = ad.Arg(0);
         var compu = compus.GetValueOrDefault(ad.Arg(2)) ?? new Compu(Scaling.Identity, "", true);
+        if (!compu.Supported) result.Warnings.Add($"'{owner}': axis COMPU_METHOD {ad.Arg(2)} ({compu.Kind}) is not supported; raw values are shown.");
         var axis = new AxisDefinition { Name = ad.Arg(1), Unit = compu.Unit, Scaling = compu.Scaling, Endianness = endian };
 
         switch (attr)
@@ -195,9 +233,10 @@ public static class A2lImporter
     private static Layout ParseLayout(Block b)
     {
         var items = new List<(int, string, CellType)>();
-        CellType fnc = CellType.UInt16; bool colMajor = false; CellType? ax = null, ay = null;
+        CellType fnc = CellType.UInt16; bool colMajor = false; CellType? ax = null, ay = null; bool isStatic = false;
         foreach (var line in b.Lines)
         {
+            if (line[0] == "STATIC_RECORD_LAYOUT") isStatic = true;
             if (line.Length < 3) continue;
             string kw = line[0];
             if (kw is "FNC_VALUES" or "AXIS_PTS_X" or "AXIS_PTS_Y" or "NO_AXIS_PTS_X" or "NO_AXIS_PTS_Y")
@@ -209,32 +248,83 @@ public static class A2lImporter
                 else if (kw == "AXIS_PTS_Y") ay = t;
             }
         }
-        return new Layout(fnc, colMajor, ax, ay, items);
+        return new Layout(fnc, colMajor, ax, ay, items, isStatic);
     }
 
-    private static Compu ParseCompu(Block b)
+    private static Compu ParseCompu(Block b, Dictionary<string, Block> tabs)
     {
         string kind = b.Arg(2), unit = b.Arg(4);
         switch (kind)
         {
             case "IDENTICAL":
-                return new Compu(Scaling.Identity, unit, true);
+                return new Compu(Scaling.Identity, unit, true, kind);
             case "LINEAR":
                 if (b.FindArgs("COEFFS_LINEAR") is { Length: >= 2 } l)
-                    return new Compu(new Scaling(ParseDouble(l[0]), ParseDouble(l[1])), unit, true);
+                    return new Compu(new Scaling(ParseDouble(l[0]), ParseDouble(l[1])), unit, true, kind);
                 break;
             case "RAT_FUNC":
                 if (b.FindArgs("COEFFS") is { Length: >= 6 } c)
                 {
-                    // internal = (a·p² + b·p + c) / (d·p² + e·p + f); linear when a = d = e = 0.
+                    // internal = (a·p² + b·p + c) / (d·p² + e·p + f); linear when a = d = e = 0 and f != 0.
                     double a = ParseDouble(c[0]), bb = ParseDouble(c[1]), cc = ParseDouble(c[2]);
                     double d = ParseDouble(c[3]), e = ParseDouble(c[4]), f = ParseDouble(c[5]);
-                    if (a == 0 && d == 0 && e == 0 && bb != 0)
-                        return new Compu(new Scaling(f / bb, -cc / bb), unit, true);
+                    if (a == 0 && d == 0 && e == 0 && bb != 0 && f != 0)
+                        return new Compu(new Scaling(f / bb, -cc / bb), unit, true, kind);
+                    if (a != 0 || bb != 0 || d != 0 || e != 0)
+                        return new Compu(Scaling.Identity with { Rational = [a, bb, cc, d, e, f] }, unit, true, kind);
+                }
+                break;
+            case "TAB_INTP":
+            case "TAB_NOINTP":
+                if (b.FindValue("COMPU_TAB_REF") is { } tabName && tabs.TryGetValue(tabName, out var tab) && ParsePairs(tab) is { Count: > 0 } pairs)
+                {
+                    pairs.Sort((x, y) => x.In.CompareTo(y.In));
+                    return new Compu(Scaling.Identity with
+                    {
+                        TableRaw = [.. pairs.Select(p => p.In)],
+                        TablePhysical = [.. pairs.Select(p => p.Out)],
+                        TableInterpolate = kind == "TAB_INTP",
+                    }, unit, true, kind);
+                }
+                break;
+            case "TAB_VERB":
+                // Verbal tables (e.g. 0 = "off", 1 = "on"): the numbers stay raw, the texts are shown next to them.
+                if (b.FindValue("COMPU_TAB_REF") is { } vName && tabs.TryGetValue(vName, out var vtab))
+                    return new Compu(Scaling.Identity with { Labels = ParseLabels(vtab) }, unit, true, kind);
+                return new Compu(Scaling.Identity, unit, true, kind);
+            case "FORM":
+                if (b.Children.FirstOrDefault(c => c.Keyword == "FORMULA") is { } form && form.Arg(0) is { Length: > 0 } fx
+                    && Formula.TryValidate(fx, out _))
+                {
+                    string? inv = form.FindValue("FORMULA_INV");
+                    if (inv != null && !Formula.TryValidate(inv, out _)) inv = null;
+                    return new Compu(Scaling.Identity with { Formula = fx, FormulaInverse = inv }, unit, true, kind);
                 }
                 break;
         }
-        return new Compu(Scaling.Identity, unit, false);
+        return new Compu(Scaling.Identity, unit, false, kind);
+    }
+
+    /// <summary>(value, "text") pairs of a COMPU_VTAB.</summary>
+    private static List<ValueLabel> ParseLabels(Block tab)
+    {
+        var list = new List<ValueLabel>();
+        var t = tab.Tail.ToList();
+        for (int i = 0; i + 1 < t.Count; i += 2)
+        {
+            if (!double.TryParse(t[i], NumberStyles.Float, CultureInfo.InvariantCulture, out double v)) break;
+            list.Add(new ValueLabel(v, t[i + 1]));
+        }
+        return list;
+    }
+
+    /// <summary>Numeric (in, out) pairs of a COMPU_TAB, which follow its four positional parameters.</summary>
+    private static List<(double In, double Out)> ParsePairs(Block tab)
+    {
+        var list = new List<(double, double)>();
+        var nums = tab.Tail.TakeWhile(t => double.TryParse(t, NumberStyles.Float, CultureInfo.InvariantCulture, out _) || t.StartsWith("0x", StringComparison.OrdinalIgnoreCase)).ToList();
+        for (int i = 0; i + 1 < nums.Count; i += 2) list.Add((ParseDouble(nums[i]), ParseDouble(nums[i + 1])));
+        return list;
     }
 
     private static CellType ParseDataType(string t) => t switch
@@ -333,6 +423,9 @@ public static class A2lImporter
 
         public string Arg(int i) => i < Args.Count ? Clean(Args[i]) : "";
 
+        /// <summary>Tokens after the positional parameters (string literals unmarked).</summary>
+        public IEnumerable<string> Tail => _raw.Skip(Args.Count).Select(Clean);
+
         private static string Clean(string t) => t.Length > 0 && t[0] == '\u0001' ? t[1..] : t;
 
         public IEnumerable<Block> Descendants()
@@ -400,6 +493,8 @@ public static class A2lImporter
             ["AXIS_PTS"] = 10,
             ["COMPU_METHOD"] = 5,
             ["COMPU_TAB"] = 4,
+            ["COMPU_VTAB"] = 4,
+            ["FORMULA"] = 1,
             ["RECORD_LAYOUT"] = 1,
             ["GROUP"] = 2,
             ["MOD_COMMON"] = 1,

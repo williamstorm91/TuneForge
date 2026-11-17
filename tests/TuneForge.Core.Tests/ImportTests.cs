@@ -177,4 +177,123 @@ public class ImportTests
 
         Assert.Equal(MapKind.Value, r.Maps.Single(m => m.Name == "KONST").Kind);
     }
+
+    private const string A2lNonLinear = """
+        /begin PROJECT P ""
+          /begin MODULE M ""
+            /begin MOD_COMMON "" BYTE_ORDER MSB_FIRST /end MOD_COMMON
+            /begin COMPU_METHOD CM_TAB "temp" TAB_INTP "%6.1" "degC"
+              COMPU_TAB_REF TAB_TEMP
+            /end COMPU_METHOD
+            /begin COMPU_TAB TAB_TEMP "" TAB_INTP 3
+              0 -40  100 0  200 80
+            /end COMPU_TAB
+            /begin COMPU_METHOD CM_NOINTP "" TAB_NOINTP "%6.1" ""
+              COMPU_TAB_REF TAB_TEMP
+            /end COMPU_METHOD
+            /begin COMPU_METHOD CM_INV "1/x" RAT_FUNC "%6.1" "ms"
+              COEFFS 0 0 1000 0 1 0
+            /end COMPU_METHOD
+            /begin RECORD_LAYOUT RL_STD_CURVE
+              NO_AXIS_PTS_X 1 UBYTE
+              AXIS_PTS_X 2 UBYTE INDEX_INCR DIRECT
+              FNC_VALUES 3 UBYTE ROW_DIR DIRECT
+            /end RECORD_LAYOUT
+            /begin RECORD_LAYOUT RL_STD_MAP
+              NO_AXIS_PTS_X 1 UBYTE
+              NO_AXIS_PTS_Y 2 UBYTE
+              AXIS_PTS_X 3 UBYTE INDEX_INCR DIRECT
+              AXIS_PTS_Y 4 UBYTE INDEX_INCR DIRECT
+              FNC_VALUES 5 UBYTE COLUMN_DIR DIRECT
+            /end RECORD_LAYOUT
+            /begin CHARACTERISTIC TEMPCURVE "" CURVE 0x100 RL_STD_CURVE 0 CM_TAB -40 80
+              /begin AXIS_DESCR STD_AXIS NO_INPUT_QUANTITY CM_INV 8 0 255
+              /end AXIS_DESCR
+            /end CHARACTERISTIC
+            /begin CHARACTERISTIC SHORTMAP "" MAP 0x200 RL_STD_MAP 0 CM_NOINTP 0 255
+              /begin AXIS_DESCR STD_AXIS NO_INPUT_QUANTITY NO_COMPU_METHOD 8 0 255
+              /end AXIS_DESCR
+              /begin AXIS_DESCR STD_AXIS NO_INPUT_QUANTITY NO_COMPU_METHOD 6 0 255
+              /end AXIS_DESCR
+            /end CHARACTERISTIC
+          /end MODULE
+        /end PROJECT
+        """;
+
+    [Fact]
+    public void A2l_table_and_rational_conversions()
+    {
+        var r = A2lImporter.Parse(A2lNonLinear);
+        Assert.DoesNotContain(r.Warnings, w => w.Contains("not supported"));
+        var curve = r.Maps.Single(m => m.Name == "TEMPCURVE");
+        Assert.Equal(-40, curve.Scaling.ToPhysical(0), 9);
+        Assert.Equal(-20, curve.Scaling.ToPhysical(50), 9);   // interpolated
+        Assert.Equal(40, curve.Scaling.ToPhysical(150), 9);
+        Assert.Equal(80, curve.Scaling.ToPhysical(255), 9);    // clamped
+        Assert.Equal(150, curve.Scaling.ToRaw(40), 9);
+        Assert.Equal("degC", curve.Unit);
+
+        // RAT_FUNC raw = 1000 / p  ->  p = 1000 / raw
+        Assert.Equal(20, curve.XAxis.Scaling.ToPhysical(50), 9);
+        Assert.Equal(50, curve.XAxis.Scaling.ToRaw(20), 9);
+
+        var map = r.Maps.Single(m => m.Name == "SHORTMAP");
+        Assert.Equal(-40, map.Scaling.ToPhysical(99), 9);      // no interpolation: nearest lower point
+        Assert.Equal(0, map.Scaling.ToPhysical(100), 9);
+        Assert.Equal(100, map.Scaling.ToRaw(10));              // snaps to a table point
+    }
+
+    [Fact]
+    public void A2l_reads_axis_counts_from_the_image()
+    {
+        var img = new BinaryImage(new byte[0x400]);
+        // curve: 3 of max 8 points, values directly after the 3 axis points
+        img[0x100] = 3; img[0x101] = 10; img[0x102] = 20; img[0x103] = 30; img[0x104] = 7;
+        // map: 4 x 2 of max 8 x 6
+        img[0x200] = 4; img[0x201] = 2;
+
+        var r = A2lImporter.Parse(A2lNonLinear, new A2lImporter.Options { ImageLength = img.Length, Image = img });
+        var curve = r.Maps.Single(m => m.Name == "TEMPCURVE");
+        Assert.Equal(3, curve.Columns);
+        Assert.Equal(0x104, curve.Address);
+
+        var map = r.Maps.Single(m => m.Name == "SHORTMAP");
+        Assert.Equal((4, 2), (map.Columns, map.Rows));
+        Assert.Equal(0x202, map.XAxis.Address);
+        Assert.Equal(0x206, map.YAxis.Address);
+        Assert.Equal(0x208, map.Address);
+        Assert.True(map.ColumnMajor);
+
+        // without the image the maximum sizes are used
+        var noImg = A2lImporter.Parse(A2lNonLinear).Maps.Single(m => m.Name == "SHORTMAP");
+        Assert.Equal((8, 6, 0x200 + 2 + 8 + 6), (noImg.Columns, noImg.Rows, noImg.Address));
+    }
+
+    [Fact]
+    public void Non_linear_scaling_survives_a_project_round_trip()
+    {
+        var p = TuneForge.Core.Projects.Project.FromBinary(new byte[16], "t");
+        p.Maps.Add(new MapDefinition { Name = "T", Scaling = Scaling.Identity with { TableRaw = [0, 10], TablePhysical = [5, 25], TableInterpolate = false } });
+        using var ms = new MemoryStream();
+        TuneForge.Core.Projects.ProjectFile.Save(p, ms);
+        ms.Position = 0;
+        var back = TuneForge.Core.Projects.ProjectFile.Load(ms);
+        Assert.Equal(p.Maps[0].Scaling, back.Maps[0].Scaling);
+        Assert.False(back.Maps[0].Scaling.IsLinear);
+    }
+
+    [Fact]
+    public void Raw_steps_work_with_table_scaling_and_respect_limits()
+    {
+        var img = new BinaryImage(new byte[4]);
+        img[0] = 100; img[1] = 199;
+        var map = new MapDefinition { Columns = 2, CellType = CellType.UInt8, Max = 80,
+            Scaling = Scaling.Identity with { TableRaw = [0, 100, 200], TablePhysical = [-40, 0, 80] } };
+        var acc = new MapAccessor(img, map);
+        acc.StepRaw([(0, 0), (0, 1)], 1);
+        Assert.Equal(101, img[0]);
+        Assert.Equal(200, img[1]);
+        acc.StepRaw([(0, 1)], 1);   // past the table end the value stays 80, still within Max
+        Assert.Equal(0.8, acc.Get(0, 0), 9);  // one raw step between 100 (0) and 200 (80)
+    }
 }
