@@ -26,17 +26,26 @@ public sealed class ChecksumBlock
     /// <summary>Bytes the stored value occupies (1, 2 or 4). 0 = the algorithm's natural size.</summary>
     public int StoreSize { get; set; }
 
+    /// <summary>Name of the checksum module when <see cref="Algorithm"/> is <see cref="ChecksumAlgorithm.Module"/>.</summary>
+    public string? Module { get; set; }
+
     /// <summary>Optional address of a second copy holding the bitwise NOT of the value (checksum + inverse pairs).</summary>
     public int? ComplementAddress { get; set; }
 
-    [JsonIgnore] public int ResultSize => StoreSize is 1 or 2 or 4 ? StoreSize : ChecksumMath.ResultSize(Algorithm);
+    [JsonIgnore]
+    public int ResultSize => StoreSize is 1 or 2 or 4 ? StoreSize
+        : Algorithm == ChecksumAlgorithm.Module ? ChecksumModules.Get(Module ?? "")?.ResultSize ?? 4
+        : ChecksumMath.ResultSize(Algorithm);
+
+    /// <summary>Algorithm name for display: the module name for module checksums.</summary>
+    [JsonIgnore] public string AlgorithmName => Algorithm == ChecksumAlgorithm.Module ? Module ?? "(module)" : Algorithm.ToString();
 
     [JsonIgnore] public uint Mask => ResultSize switch { 1 => 0xFFu, 2 => 0xFFFFu, _ => 0xFFFFFFFFu };
 
     public ChecksumBlock Clone() => new()
     {
         Name = Name, Algorithm = Algorithm, Ranges = [.. Ranges], StoreAddress = StoreAddress, Endianness = Endianness,
-        Complement = Complement, InitialValue = InitialValue, StoreSize = StoreSize, ComplementAddress = ComplementAddress,
+        Complement = Complement, InitialValue = InitialValue, StoreSize = StoreSize, ComplementAddress = ComplementAddress, Module = Module,
     };
 }
 
@@ -55,7 +64,14 @@ public static class ChecksumEngine
                 throw new InvalidOperationException($"Checksum '{block.Name}': range 0x{r.Start:X}-0x{r.End:X} is outside the image.");
 
         bool be = block.Endianness == Endianness.Big;
-        uint v = ChecksumMath.Compute(block.Algorithm, image.Span, ranges, be, block.InitialValue);
+        uint v;
+        if (block.Algorithm == ChecksumAlgorithm.Module)
+        {
+            var module = ChecksumModules.Get(block.Module ?? "")
+                ?? throw new InvalidOperationException($"Checksum '{block.Name}': module '{block.Module}' is not installed.");
+            v = module.Compute(image.Span, ranges, be, block.InitialValue);
+        }
+        else v = ChecksumMath.Compute(block.Algorithm, image.Span, ranges, be, block.InitialValue);
         v = block.Complement switch
         {
             ChecksumComplement.Ones => ~v,

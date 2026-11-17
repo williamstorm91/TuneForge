@@ -26,6 +26,18 @@ public enum ChecksumAlgorithm
 
     /// <summary>Sum of 16-bit words in a 32-bit accumulator (no truncation) — common in Bosch-style checksum tables.</summary>
     Sum16Wide,
+
+    /// <summary>Adler-32 (zlib).</summary>
+    Adler32,
+
+    /// <summary>Fletcher-16 over bytes.</summary>
+    Fletcher16,
+
+    /// <summary>Fletcher-32 over 16-bit words (word byte order = block endianness).</summary>
+    Fletcher32,
+
+    /// <summary>A checksum module by name (<see cref="ChecksumBlock.Module"/>): CRC catalogue, definition file or plugin.</summary>
+    Module,
 }
 
 public enum ChecksumComplement
@@ -59,7 +71,7 @@ internal static class ChecksumMath
     public static int ResultSize(ChecksumAlgorithm a) => a switch
     {
         ChecksumAlgorithm.Sum8 => 1,
-        ChecksumAlgorithm.Sum16 or ChecksumAlgorithm.Crc16Ccitt => 2,
+        ChecksumAlgorithm.Sum16 or ChecksumAlgorithm.Crc16Ccitt or ChecksumAlgorithm.Fletcher16 => 2,
         _ => 4,
     };
 
@@ -111,6 +123,32 @@ internal static class ChecksumMath
                         crc = Crc32Table[(crc ^ b) & 0xFF] ^ (crc >> 8);
                 return ~crc;
             }
+            case ChecksumAlgorithm.Adler32:
+            {
+                uint s1 = init == 0 ? 1 : init & 0xFFFF, s2 = init == 0 ? 0 : init >> 16;
+                foreach (var r in ranges)
+                    foreach (byte b in data[r.Start..r.End]) { s1 = (s1 + b) % 65521; s2 = (s2 + s1) % 65521; }
+                return (s2 << 16) | s1;
+            }
+            case ChecksumAlgorithm.Fletcher16:
+            {
+                uint s1 = init & 0xFF, s2 = (init >> 8) & 0xFF;
+                foreach (var r in ranges)
+                    foreach (byte b in data[r.Start..r.End]) { s1 = (s1 + b) % 255; s2 = (s2 + s1) % 255; }
+                return (s2 << 8) | s1;
+            }
+            case ChecksumAlgorithm.Fletcher32:
+            {
+                uint s1 = init & 0xFFFF, s2 = init >> 16;
+                foreach (var r in ranges)
+                {
+                    if (r.Length % 2 != 0) throw new InvalidOperationException($"Range 0x{r.Start:X}-0x{r.End:X} is not a multiple of 2 bytes.");
+                    for (int i = r.Start; i < r.End; i += 2) { s1 = (s1 + ReadU16(data, i, bigEndian)) % 65535; s2 = (s2 + s1) % 65535; }
+                }
+                return (s2 << 16) | s1;
+            }
+            case ChecksumAlgorithm.Module:
+                throw new InvalidOperationException("Module checksums are computed through ChecksumEngine.");
             default:
                 throw new ArgumentOutOfRangeException(nameof(a));
         }
