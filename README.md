@@ -169,6 +169,10 @@ dotnet run --project tools/TuneForge.LicenseTool -- issue --key ../licensing-key
 - **`tf-inspect`** (the verification CLI in `tools/`) gained `dam`, `layout`, `kp` and `csv`: both check a description against a ROM,
   and `dam` scores big- and little-endian reading by how many values land inside the limits the file states.
 
+- **A2L export.** Export all maps as an A2L (ASAM MCD-2 MC): one record layout per cell type, `LINEAR` conversions, shared
+  `AXIS_PTS` for axes stored in the binary, and `FIX_AXIS_PAR_LIST` for fixed axes. Verified by round trip — 4,266
+  definitions from the reference pack all read back at the same address. Non-linear scalings are written raw rather than
+  as an invented conversion. See [docs/a2l-export.md](docs/a2l-export.md).
 - **XDF export as well as import.** Export all maps as TunerPro XDF. Linear scalings become a MATH equation, folders
   become categories, inline axes carry their addresses; a non-linear scaling is written raw rather than as an invented
   formula. Verified by round trip — the reference pack's 4,266 definitions all read back at the same address. See

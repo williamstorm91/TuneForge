@@ -944,6 +944,52 @@ public partial class MainWindow : Window
     /// Writes the project's definitions as a TunerPro XDF, so they can be shared with people who use that tool. The file
     /// is read back with the importer before the summary, because a round trip is the only check available here.
     /// </summary>
+    /// <summary>
+    /// Writes the definitions as an A2L, the format every calibration tool reads. Read back with the importer before the
+    /// summary, for the same reason as the XDF export: a round trip is the only check available here.
+    /// </summary>
+    private void ExportA2l_Click(object sender, RoutedEventArgs e)
+    {
+        if (_project == null) return;
+        if (_project.Maps.Count == 0)
+        {
+            MessageBox.Show(this, "This project has no map definitions yet.", "Export", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+        var dlg = new SaveFileDialog
+        {
+            Filter = "ASAM MCD-2 MC (*.a2l)|*.a2l",
+            FileName = SafeName(_project.Name) + ".a2l",
+        };
+        if (dlg.ShowDialog(this) != true) return;
+        try
+        {
+            A2lExporter.Save(dlg.FileName, _project.Maps, new A2lExporter.Options
+            {
+                Project = _project.Name,
+                Module = "ECU",
+                Ecu = _project.Info.EcuName,
+                Description = _project.Name + " exported by TuneForge",
+            });
+            var back = A2lImporter.Load(dlg.FileName, new A2lImporter.Options
+            {
+                ImageLength = _project.Original.Image.Length, Image = _project.Original.Image,
+            });
+            var byName = _project.Maps.GroupBy(m => m.Name).ToDictionary(g => g.Key, g => g.First());
+            int same = back.Maps.Count(m => byName.TryGetValue(m.Name, out var k) && k.Address == m.Address);
+            MessageBox.Show(this,
+                $"{_project.Maps.Count} definition(s) written to {Path.GetFileName(dlg.FileName)}." + Environment.NewLine +
+                $"Read back: {back.Maps.Count} definition(s), {same} at the same address." +
+                (back.Warnings.Count > 0 ? Environment.NewLine + back.Warnings.Count + " warning(s)." : ""),
+                "Export A2L", MessageBoxButton.OK, MessageBoxImage.Information);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or FormatException)
+        {
+            MessageBox.Show(this, "Could not write the A2L:" + Environment.NewLine + ex.Message,
+                "Export A2L", MessageBoxButton.OK, MessageBoxImage.Error);
+        }
+    }
+
     private void ExportXdf_Click(object sender, RoutedEventArgs e)
     {
         if (_project == null) return;

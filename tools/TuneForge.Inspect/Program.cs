@@ -44,6 +44,7 @@ switch (command)
     case "mapdb": return MapDbCommand(path, rest, ValueOf("--out"), ValueOf("--anchor"), ValueOf("--against"), ValueOf("--name"), limit);
     case "script": return ScriptCommand(path, rest.FirstOrDefault(), ValueOf("--write-rom"), Has("--dry-run"), Has("--continue"));
     case "xdf": return XdfCommand(rest, path, ValueOf("--out"));
+    case "a2lexport": return A2lExportCommand(path, ValueOf("--out"), ValueOf("--rom"));
     case "identify": return IdentifyCommand(path);
     case "scan": return ScanCommand(path, ValueOf("--db"), ValueOf("--out"), Has("--flat"), Has("--all"));
     default: Usage(); return 2;
@@ -68,6 +69,8 @@ void Usage()
           mapdb apply <rom> db.mapdb [--against <defs>] [--limit N]
           mapdb bulk <folder> db.mapdb --out <dir> [--combined]
                                          apply a database to every read in a folder, writing a map list per file
+          a2lexport <defs> --out file.a2l [--rom rom.bin]
+                                         write definitions as an ASAM MCD-2 MC (A2L) file
           xdf <defs> --out file.xdf [--rom rom.bin]
                                          write definitions (.kp/.a2l/.dam/.csv) as a TunerPro XDF
           identify <file>                what ECU is this? family, part numbers, software strings
@@ -369,6 +372,45 @@ int DamosCommand(string damosPath, string? romPath, bool little, int limit)
                           (checkedCells > 0 ? $" ({100.0 * inRange / checkedCells:F1}%)" : ""));
     }
     return 0;
+}
+
+int A2lExportCommand(string defs, string? outPath, string? romPath)
+{
+    if (outPath == null) { Usage(); return 2; }
+    var image = romPath != null ? new BinaryImage(FirmwareFile.Load(romPath).Data) : new BinaryImage(new byte[0x01000000]);
+    List<MapDefinition> maps;
+    try { maps = LoadDefinitions(defs, image); }
+    catch (Exception ex) when (ex is FormatException or IOException or InvalidDataException)
+    {
+        Console.Error.WriteLine($"{Path.GetFileName(defs)}: {ex.Message}");
+        return 1;
+    }
+    try
+    {
+        TuneForge.Core.Import.A2lExporter.Save(outPath, maps,
+            new TuneForge.Core.Import.A2lExporter.Options
+            {
+                Project = Path.GetFileNameWithoutExtension(defs),
+                Module = "ECU",
+                Description = Path.GetFileName(defs) + " exported by TuneForge",
+            });
+    }
+    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+    {
+        Console.Error.WriteLine($"{outPath}: {ex.Message}");
+        return 1;
+    }
+
+    var back = TuneForge.Core.Import.A2lImporter.Load(outPath, new TuneForge.Core.Import.A2lImporter.Options
+    {
+        ImageLength = image.Length, Image = romPath != null ? image : null,
+    });
+    var byName = maps.GroupBy(m => m.Name).ToDictionary(g => g.Key, g => g.First());
+    int sameAddress = back.Maps.Count(m => byName.TryGetValue(m.Name, out var k) && k.Address == m.Address);
+    Console.WriteLine($"{Path.GetFileName(defs)}: {maps.Count} definition(s) -> {outPath}");
+    Console.WriteLine($"  read back: {back.Maps.Count} definition(s), {sameAddress} at the same address" +
+                      (back.Warnings.Count > 0 ? $", {back.Warnings.Count} warning(s)" : ""));
+    return sameAddress == maps.Count ? 0 : 1;
 }
 
 int XdfCommand(List<string> rest, string defs, string? outPath)
