@@ -60,6 +60,9 @@ public sealed class MapDefinition
     public double? Min { get; set; }
     public double? Max { get; set; }
 
+    /// <summary>Set on a copy found by <see cref="MapCopies"/>: the id of the map it duplicates.</summary>
+    public Guid? CopyOf { get; set; }
+
     public AxisDefinition XAxis { get; set; } = new();
     public AxisDefinition YAxis { get; set; } = new();
 
@@ -84,6 +87,15 @@ public sealed class MapDefinition
     }
 
     public bool Overlaps(int start, int endExclusive) => Address < endExclusive && start < EndAddress;
+
+    /// <summary>Copies every setting (including the id) from another definition into this object.</summary>
+    public void CopyFrom(MapDefinition o)
+    {
+        Id = o.Id; Name = o.Name; Description = o.Description; Folder = o.Folder; Unit = o.Unit;
+        Address = o.Address; Columns = o.Columns; Rows = o.Rows; CellType = o.CellType; Endianness = o.Endianness;
+        Scaling = o.Scaling; ColumnMajor = o.ColumnMajor; Min = o.Min; Max = o.Max; CopyOf = o.CopyOf;
+        XAxis = o.XAxis.Clone(); YAxis = o.YAxis.Clone();
+    }
 
     public MapDefinition Clone()
     {
