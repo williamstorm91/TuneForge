@@ -206,6 +206,43 @@ public class RealMapDatabaseTests
     }
 
     [Fact]
+    public void ABulkRunNamesEveryFileTheDatabaseKnowsAndLeavesTheRestAlone()
+    {
+        string? kp = ReferenceData.File("kp", "8N0906018CB.kp");
+        string? rom = ReferenceData.File("roms", "8N0906018CB.bin");
+        string? ms43 = ReferenceData.File("corpus", "ecu", "ms43-base.bin");
+        if (kp == null || rom == null || ms43 == null) return;
+
+        var image = new BinaryImage(File.ReadAllBytes(rom));
+        var db = MapDatabase.Learn(KpReader.Load(kp, new KpReader.Options { ImageLength = image.Length }).Maps, image);
+
+        string work = Path.Combine(Path.GetTempPath(), "tf_bulk_" + Guid.NewGuid().ToString("N"));
+        string input = Path.Combine(work, "in"), output = Path.Combine(work, "out");
+        Directory.CreateDirectory(input);
+        try
+        {
+            File.Copy(rom, Path.Combine(input, "known.bin"));
+            File.Copy(ms43, Path.Combine(input, "foreign.bin"));
+
+            var result = MapDatabaseBulk.Run(input, db, output);
+            Assert.Equal(2, result.Files.Count);
+            Assert.Equal(1, result.Named);
+            var known = result.Files.Single(f => f.Path.EndsWith("known.bin"));
+            Assert.True(known.PositionMatches > 4000, $"{known.PositionMatches} by position");
+            Assert.True(File.Exists(known.OutputPath));
+            Assert.Contains("KF", File.ReadAllText(known.OutputPath));      // a real WinOLS map list, with names in it
+
+            var foreign = result.Files.Single(f => f.Path.EndsWith("foreign.bin"));
+            Assert.Equal(0, foreign.Total);
+            Assert.False(File.Exists(foreign.OutputPath) && foreign.OutputPath.Length > 0 && File.Exists(foreign.OutputPath));
+        }
+        finally
+        {
+            try { Directory.Delete(work, true); } catch (IOException) { }
+        }
+    }
+
+    [Fact]
     public void ADatabaseDoesNotFireOnAnotherEcu()
     {
         string? kp = ReferenceData.File("kp", "8N0906018CB.kp");

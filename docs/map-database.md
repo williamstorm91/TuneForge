@@ -125,3 +125,23 @@ Two rules keep the part-number list honest, and both were beaten out by measurem
 
 Scanning a folder identifies every read and, with `--db`, says how many maps that database names in each file — the
 difference between "I have this original" and "I have definitions for this original".
+
+## A whole folder at once
+
+```
+tf-inspect mapdb bulk <folder> ecu.mapdb --out <dir> [--combined] [--flat]
+Map database: apply to a folder…      (Export & import menu)
+```
+
+Every ECU read in the folder is identified, the database is applied, and a WinOLS map list is written for each file the
+database recognises — one CSV per file, plus `all-maps.csv` with the file name in the folder column with `--combined`.
+Files the database does not know are listed with the reason ("not this database: the anchor is absent") and get no file
+at all, because a map list of another ECU's maps is worse than no map list.
+
+On the reference data, a folder holding the ME7 reference ROM and a Siemens MS43 read gives:
+
+```
+"8N0906018CB" (4266 rules) over …\bulkin: 2 file(s), 1 recognised, 4266 map(s) named
+  cb.bin          4266 map(s)  4266 by position, 0 by shape
+  ms43.bin           0 map(s)  not this database: the anchor is absent
+```

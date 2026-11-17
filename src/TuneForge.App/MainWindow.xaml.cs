@@ -1066,6 +1066,51 @@ public partial class MainWindow : Window
     }
 
     /// <summary>
+    /// Applies a database to every ECU read in a folder and writes a WinOLS map list per recognised file: a folder of
+    /// originals in, a folder of named definition sets out, and the files it does not know listed rather than labelled.
+    /// </summary>
+    private void BulkMapDatabase_Click(object sender, RoutedEventArgs e)
+    {
+        var dbPick = new OpenFileDialog { Filter = "TuneForge map database (*.mapdb)|*.mapdb" };
+        if (dbPick.ShowDialog(this) != true) return;
+        MapDatabase db;
+        try { db = MapDatabase.Load(dbPick.FileName); }
+        catch (Exception ex) when (ex is IOException or FormatException)
+        {
+            MessageBox.Show(this, "Could not read the database:" + Environment.NewLine + ex.Message,
+                "Map database", MessageBoxButton.OK, MessageBoxImage.Error);
+            return;
+        }
+
+        var input = new OpenFolderDialog { Title = "Folder of ECU reads" };
+        if (input.ShowDialog(this) != true) return;
+        var output = new OpenFolderDialog { Title = "Where to write the map lists" };
+        if (output.ShowDialog(this) != true) return;
+
+        try
+        {
+            Mouse.OverrideCursor = Cursors.Wait;
+            var result = MapDatabaseBulk.Run(input.FolderName, db, output.FolderName);
+            var named = result.Files.Where(f => f.Total > 0).ToList();
+            string details = string.Join(Environment.NewLine, named.Take(12)
+                .Select(f => $"  {Path.GetFileName(f.Path)}: {f.Total} map(s)"));
+            if (named.Count > 12) details += Environment.NewLine + $"  … and {named.Count - 12} more";
+            MessageBox.Show(this,
+                $"\"{db.Name}\": {result.Files.Count} file(s), {result.Named} recognised, {result.Maps} map(s) named." +
+                (details.Length > 0 ? Environment.NewLine + Environment.NewLine + details : "") +
+                Environment.NewLine + Environment.NewLine + "Map lists written to " + output.FolderName,
+                "Map database", MessageBoxButton.OK,
+                result.Named > 0 ? MessageBoxImage.Information : MessageBoxImage.Warning);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or DirectoryNotFoundException)
+        {
+            MessageBox.Show(this, "Could not run the bulk apply:" + Environment.NewLine + ex.Message,
+                "Map database", MessageBoxButton.OK, MessageBoxImage.Error);
+        }
+        finally { Mouse.OverrideCursor = null; }
+    }
+
+    /// <summary>
     /// Applies a map database to the original: every rule whose anchor is present is matched, and the maps it names are
     /// added to the project. Rules that only match by shape are added too, but the summary says how many, because a
     /// shape match is weaker evidence than a position match and is worth checking.

@@ -65,6 +65,8 @@ void Usage()
           mapdb learn <rom> <defs> --out db.mapdb [--anchor TEXT] [--name N]
                                          learn a rule database from .kp/.a2l/.dam/.csv definitions that fit the rom
           mapdb apply <rom> db.mapdb [--against <defs>] [--limit N]
+          mapdb bulk <folder> db.mapdb --out <dir> [--combined]
+                                         apply a database to every read in a folder, writing a map list per file
           identify <file>                what ECU is this? family, part numbers, software strings
           scan <folder> [--db x.mapdb] [--out report.csv] [--flat] [--all]
                                          identify every ECU read in a folder; with --db, say which it already knows;
@@ -507,10 +509,20 @@ int MapDbCommand(string actionArg, List<string> rest, string? outPath, string? a
 {
     string action = actionArg.ToLowerInvariant();
     if (rest.Count < 1 || (action == "learn" && rest.Count < 2)) { Usage(); return 2; }
-    var image = new BinaryImage(FirmwareFile.Load(rest[0]).Data);
+    // bulk works on a folder, so the image is loaded only by the actions that take a file
+    BinaryImage? LoadImage()
+    {
+        try { return new BinaryImage(FirmwareFile.Load(rest[0]).Data); }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException)
+        {
+            Console.Error.WriteLine($"{rest[0]}: {ex.Message}");
+            return null;
+        }
+    }
 
     if (action == "learn")
     {
+        if (LoadImage() is not { } image) return 1;
         string definitions = rest[1];
         List<MapDefinition> maps;
         try { maps = LoadDefinitions(definitions, image); }
@@ -536,9 +548,43 @@ int MapDbCommand(string actionArg, List<string> rest, string? outPath, string? a
         return check.Matches.Count == db.Rules.Count ? 0 : 1;
     }
 
+    if (action == "bulk")
+    {
+        if (rest.Count < 2 || outPath == null) { Usage(); return 2; }
+        string folderPath = rest[0];
+        MapDatabase db;
+        try { db = MapDatabase.Load(rest[1]); }
+        catch (Exception ex) when (ex is FormatException or IOException or InvalidDataException)
+        {
+            Console.Error.WriteLine($"{Path.GetFileName(rest[1])}: {ex.Message}");
+            return 1;
+        }
+        BulkResult bulk;
+        try
+        {
+            bulk = MapDatabaseBulk.Run(folderPath, db, outPath, new MapDatabaseBulk.Options
+            {
+                Recursive = !Has("--flat"), WriteMapLists = true, WriteCombined = Has("--combined"),
+            });
+        }
+        catch (DirectoryNotFoundException ex)
+        {
+            Console.Error.WriteLine(ex.Message);
+            return 1;
+        }
+        Console.WriteLine($"\"{db.Name}\" ({db.Rules.Count} rules) over {Path.GetFullPath(folderPath)}: " +
+                          $"{bulk.Files.Count} file(s), {bulk.Named} recognised, {bulk.Maps} map(s) named");
+        foreach (var f in bulk.Files)
+            Console.WriteLine($"  {Trunc(Path.GetFileName(f.Path), 36),-36} {f.Total,5} map(s)  {Trunc(f.Note, 40)}");
+        foreach (var w in bulk.Warnings.Take(limit)) Console.WriteLine($"  ! {w}");
+        Console.WriteLine($"map lists written to {Path.GetFullPath(outPath)}");
+        return bulk.Named > 0 ? 0 : 1;
+    }
+
     if (action == "apply")
     {
         if (rest.Count < 2) { Usage(); return 2; }
+        if (LoadImage() is not { } image) return 1;
         MapDatabase db;
         try { db = MapDatabase.Load(rest[1]); }
         catch (Exception ex) when (ex is FormatException or IOException or InvalidDataException)

@@ -169,6 +169,10 @@ dotnet run --project tools/TuneForge.LicenseTool -- issue --key ../licensing-key
 - **`tf-inspect`** (the verification CLI in `tools/`) gained `dam`, `layout`, `kp` and `csv`: both check a description against a ROM,
   and `dam` scores big- and little-endian reading by how many values land inside the limits the file states.
 
+- **A map database over a whole folder.** Learn definitions once from a `.kp`/`.a2l`/`.dam`/map list, then
+  `mapdb bulk <folder> ecu.mapdb --out <dir>` writes a WinOLS map list for every file the database recognises and lists
+  the files it does not (never a map list full of another ECU's names). 4,266 maps named in the reference ROM, 0 in a
+  Siemens MS43 read.
 - **Identify a read, or a whole folder of them.** `tf-inspect identify <file>` reports manufacturer, family, part numbers
   and software strings from what the binary says about itself; `scan <folder>` does it for every ECU read in a folder and,
   with a map database, says how many maps it already knows for each (`--out scan.csv` for a spreadsheet).
