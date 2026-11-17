@@ -213,6 +213,95 @@ public class MapFinderTests
     }
 
     [Fact]
+    public void Finds_map_with_axes_but_no_count_fields()
+    {
+        // the WinOLS-style test dump: Y axis at 0xFFC0, X axis at 0xFFE0, 16x16 data at 0x10000, nothing else but noise
+        var img = new BinaryImage(TestData.Dump());
+        var hit = Assert.Single(MapFinder.Find(img), f => f.Map.Address == 0x10000);
+        Assert.Equal((16, 16), (hit.Map.Columns, hit.Map.Rows));
+        // evenly spaced axes give no hint, so the axis right in front of the data (10..160) is X, as in WinOLS
+        Assert.Equal((0xFFE0, 0xFFC0), (hit.Map.XAxis.Address, hit.Map.YAxis.Address));
+    }
+
+    [Fact]
+    public void Non_square_map_without_counts_gets_the_right_orientation()
+    {
+        var img = RandomImage(5);
+        int o = 0x3000;
+        var t = CellType.UInt16; var e = Endianness.Big;
+        for (int i = 0; i < 10; i++) img.WriteRaw(o + 2 * i, t, e, 600 + 400 * i);          // 10 rpm points
+        for (int i = 0; i < 6; i++) img.WriteRaw(o + 20 + 2 * i, t, e, 5 + 15 * i);         // 6 load points
+        int d = o + 32;
+        for (int r = 0; r < 6; r++)
+            for (int c = 0; c < 10; c++)
+                img.WriteRaw(d + 2 * (r * 10 + c), t, e, 2000 + 90 * r + 30 * c + (r * c) % 4);
+
+        var hit = Assert.Single(MapFinder.Find(img), f => f.Map.Address == d);
+        Assert.Equal((10, 6, o, o + 20), (hit.Map.Columns, hit.Map.Rows, hit.Map.XAxis.Address, hit.Map.YAxis.Address));
+    }
+
+    [Fact]
+    public void Square_map_orientation_follows_an_uneven_axis()
+    {
+        var img = RandomImage(6);
+        var t = CellType.UInt16; var e = Endianness.Big;
+        int[] rpm = [500, 800, 1200, 1800, 2600, 3600, 4800, 6200];   // uneven: the X axis, stored first
+        int[] load = [10, 20, 30, 40, 50, 60, 70, 80];                 // even: Y, stored right in front of the data
+        int o = 0x5000;
+        img.WriteRaw(o - 2, t, e, 60000);
+        for (int i = 0; i < 8; i++) { img.WriteRaw(o + 2 * i, t, e, rpm[i]); img.WriteRaw(o + 16 + 2 * i, t, e, load[i]); }
+        int d = o + 32;
+        for (int r = 0; r < 8; r++)
+            for (int c = 0; c < 8; c++)
+                img.WriteRaw(d + 2 * (r * 8 + c), t, e, 3000 + rpm[c] / 4 + 25 * r);   // value follows rpm along each row
+
+        var hit = Assert.Single(MapFinder.Find(img), f => f.Map.Address == d);
+        Assert.Equal((o, o + 16), (hit.Map.XAxis.Address, hit.Map.YAxis.Address));
+    }
+
+    [Fact]
+    public void Finds_data_only_maps_by_shape()
+    {
+        var img = RandomImage(9);
+        // 16-bit LoHi 12x8 with no axes anywhere
+        for (int r = 0; r < 8; r++)
+            for (int c = 0; c < 12; c++)
+                img.WriteRaw(0x6000 + 2 * (r * 12 + c), CellType.UInt16, Endianness.Little, 3000 + 150 * r + 40 * c + (r + c) % 3);
+        // 8-bit 8x8 ignition-like map with its X axis directly in front (preceded by a 0 so the run starts there)
+        img[0x900B] = 0;
+        for (int i = 0; i < 8; i++) img[0x900C + i] = (byte)(20 + 12 * i);
+        for (int r = 0; r < 8; r++)
+            for (int c = 0; c < 8; c++)
+                img[0x9014 + r * 8 + c] = (byte)(60 + 6 * r - 3 * c);
+
+        var found = MapFinder.Find(img);
+        var lohi = Assert.Single(found, f => f.Map.Address == 0x6000);
+        Assert.Equal((12, 8, Endianness.Little, AxisSource.Index), (lohi.Map.Columns, lohi.Map.Rows, lohi.Map.Endianness, lohi.Map.XAxis.Source));
+        var ign = Assert.Single(found, f => f.Map.Address == 0x9014);
+        Assert.Equal((8, 8, CellType.UInt8), (ign.Map.Columns, ign.Map.Rows, ign.Map.CellType));
+        Assert.Equal((AxisSource.Image, 0x900C), (ign.Map.XAxis.Source, ign.Map.XAxis.Address));
+    }
+
+    [Fact]
+    public void Smooth_one_dimensional_data_is_not_taken_for_a_map()
+    {
+        var img = RandomImage(4);
+        for (int i = 0; i < 400; i++) img.WriteRaw(0x4000 + 2 * i, CellType.UInt16, Endianness.Big, 1000 + 7 * i); // long ramp
+        Assert.DoesNotContain(MapFinder.Find(img), f => f.Map.Address >= 0x4000 && f.Map.Address < 0x4000 + 800 && f.Map.Kind == MapKind.Map);
+    }
+
+    [Fact]
+    public void Finder_handles_a_4MB_file_quickly()
+    {
+        var rnd = new Random(1);
+        var b = new byte[4 << 20];
+        rnd.NextBytes(b);
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        Assert.Empty(MapFinder.Find(new BinaryImage(b)));
+        Assert.True(sw.Elapsed.TotalSeconds < 10, $"took {sw.Elapsed.TotalSeconds:F1} s");
+    }
+
+    [Fact]
     public void Known_maps_are_not_suggested_again()
     {
         var img = RandomImage();
