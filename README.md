@@ -125,7 +125,7 @@ dotnet run --project tools/TuneForge.LicenseTool -- issue --key ../licensing-key
 - **Checksum modules (plugins).** A checksum block can use a named module (Algorithm: Module), managed in Miscellaneous › Checksum modules…:
   - a built-in CRC catalogue: CRC-8 (incl. SAE-J1850, AUTOSAR), CRC-16 (ARC, MODBUS, CCITT-FALSE, XMODEM, KERMIT, X-25, BUYPASS), CRC-32 (incl. BZIP2, MPEG-2, POSIX, JAMCRC, CRC-32C), XOR8/16 and a one's complement Sum16. Every CRC is tested against its published check value;
   - definition files (`*.json`) describing any CRC (width, polynomial, init, reflection, final XOR) or sum. The *New CRC module* dialog shows the check value as you type;
-  - plugin DLLs implementing `IChecksumModule` for algorithms that need code. See [docs/checksum-modules.md](docs/checksum-modules.md).
+  - plugin DLLs implementing `IChecksumModule` for algorithms that need code; the list is grouped by declared ECU family. Family labels are metadata, not proof of compatibility. An EDC17 plugin is not claimed until a real EDC17 ROM verifies it. See [docs/checksum-modules.md](docs/checksum-modules.md).
 - **More built-in checksums:** Adler-32, Fletcher-16 and Fletcher-32.
 - **Intel HEX and Motorola S-record.** They open like raw dumps (recognised by content, so raw dumps saved as `.hex` still open raw); gaps are filled with FF. The base address is kept in the project, shown as the ECU address in the status bar, and used to rebase A2L imports. Export offers bin, Intel HEX or S-record, defaulting to the original's format. Import as new version reads them too.
 - **Edit axis values:** double-click an X or Y axis header in the map table to change that axis point in the binary (one undo step; it warns if the axis stops rising).

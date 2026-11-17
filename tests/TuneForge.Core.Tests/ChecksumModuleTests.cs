@@ -85,24 +85,46 @@ public class ChecksumModuleTests
         {
             File.WriteAllText(Path.Combine(dir, "ecu.json"), """
                 { "modules": [
-                    { "type": "crc", "name": "My CRC-16", "width": 16, "poly": "0x8005", "init": "0xFFFF", "refIn": true, "refOut": true, "xorOut": "0" },
-                    { "type": "sum", "name": "My sum", "wordSize": 2, "resultSize": 4 }
+                    { "type": "crc", "name": "My CRC-16", "family": "Bosch EDC17 (unverified)", "width": 16, "poly": "0x8005", "init": "0xFFFF", "refIn": true, "refOut": true, "xorOut": "0" },
+                    { "type": "sum", "name": "My sum", "family": "Bosch ME7.x", "wordSize": 2, "resultSize": 4 }
                 ] }
                 """);
             File.WriteAllText(Path.Combine(dir, "broken.json"), "{ not json");
             File.Copy(typeof(TestPluginModule).Assembly.Location, Path.Combine(dir, "plugin.dll"));
 
             ChecksumModules.Load(dir);
-            Assert.Equal(0x4B37u, ((CrcModule)ChecksumModules.Get("My CRC-16")!).Check());
-            Assert.Equal(4, ChecksumModules.Get("My sum")!.ResultSize);
+            var familyCrc = Assert.IsType<CrcModule>(ChecksumModules.Get("My CRC-16"));
+            Assert.Equal(0x4B37u, familyCrc.Check());
+            Assert.Equal("Bosch EDC17 (unverified)", familyCrc.Family);
+            var familySum = Assert.IsType<SumModule>(ChecksumModules.Get("My sum"));
+            Assert.Equal(4, familySum.ResultSize);
+            Assert.Equal("Bosch ME7.x", familySum.Family);
             Assert.NotNull(ChecksumModules.Get("Test plugin: byte count"));
             Assert.Contains(ChecksumModules.All, e => e.Module.Name == "Test plugin: byte count" && e.Source == ModuleSource.Plugin);
             Assert.Contains(ChecksumModules.LoadMessages, m => m.StartsWith("broken.json"));
             Assert.NotNull(ChecksumModules.Get("CRC-32C")); // built-ins stay
 
-            ChecksumModules.SaveDefinition(dir, new ChecksumModuleDefinition { Type = "crc", Name = "Saved", Width = 8, Poly = "0x07" });
+            // A user definition cannot shadow a built-in or an earlier plugin.
+            File.WriteAllText(Path.Combine(dir, "shadow.json"), """
+                { "modules": [
+                    { "type": "crc", "name": "CRC-32C", "width": 8, "poly": "0x07" },
+                    { "type": "crc", "name": "Broken parameters", "width": 7, "poly": "0x07" },
+                    { "type": "crc", "name": "Good after bad", "width": 8, "poly": "0x07" }
+                ] }
+                """);
             ChecksumModules.Load(dir);
-            Assert.Equal(0xF4u, ((CrcModule)ChecksumModules.Get("Saved")!).Check());
+            Assert.Equal(0xE3069283u, ((CrcModule)ChecksumModules.Get("CRC-32C")!).Check());
+            Assert.Equal(0xF4u, ((CrcModule)ChecksumModules.Get("Good after bad")!).Check());
+            Assert.Contains(ChecksumModules.LoadMessages, m => m.Contains("CRC-32C") && m.Contains("duplicates"));
+            Assert.Contains(ChecksumModules.LoadMessages, m => m.Contains("Broken parameters"));
+
+            ChecksumModules.SaveDefinition(dir, new ChecksumModuleDefinition { Type = "crc", Name = "Saved", Family = "Example family", Width = 8, Poly = "0x07" });
+            ChecksumModules.Load(dir);
+            var saved = Assert.IsType<CrcModule>(ChecksumModules.Get("Saved"));
+            Assert.Equal(0xF4u, saved.Check());
+            Assert.Equal("Example family", saved.Family);
+            Assert.Throws<InvalidOperationException>(() => ChecksumModules.SaveDefinition(dir,
+                new ChecksumModuleDefinition { Type = "crc", Name = "CRC-32C", Width = 8, Poly = "0x07" }));
         }
         finally
         {

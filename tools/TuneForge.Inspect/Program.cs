@@ -25,7 +25,7 @@ switch (command)
     case "checksums": return Checksums(path, includeModules: !flags.Contains("--no-modules"));
     case "a2l": return A2l(path, rest.FirstOrDefault(), limit);
     case "maps": return FindMaps(path, limit, ValueOf("--a2l"), ValueOf("--kp"));
-    case "layout": return LayoutCommand(path, rest.FirstOrDefault(), ValueOf("--write"), Has("--scan"));
+    case "layout": return LayoutCommand(path, rest.FirstOrDefault(), ValueOf("--write"), Has("--scan"), ValueOf("--write-rom"));
     case "dam": return DamosCommand(path, ValueOf("--rom"), Has("--little"), limit);
     case "kp": return KpCommand(path, ValueOf("--rom"), limit);
     case "csv": return CsvCommand(path, limit);
@@ -52,8 +52,9 @@ void Usage()
                                          import a DAMOS file; with --rom, check it against the image and pick a byte order
           layout <rom> <file.ini|.tfchk> [--write out.tfchk]
                                          build/load a checksum layout and verify it against the ROM
-          layout <rom> --scan [--write out.tfchk]
-                                         build the layout from the ME7 tables inside the ROM and verify it
+          layout <rom> --scan [--write out.tfchk] [--write-rom out.bin]
+                                         build the layout from the ME7 tables inside the ROM and verify it;
+                                         --write-rom saves a copy with every checksum corrected
 
         Exit code 1 = something did not verify.
         """);
@@ -330,7 +331,7 @@ int DamosCommand(string damosPath, string? romPath, bool little, int limit)
     return 0;
 }
 
-int LayoutCommand(string romPath, string? layoutPath, string? writePath, bool scan)
+int LayoutCommand(string romPath, string? layoutPath, string? writePath, bool scan, string? writeRomPath)
 {
     if (layoutPath == null && !scan) { Usage(); return 2; }
     var fw = FirmwareFile.Load(romPath);
@@ -343,8 +344,8 @@ int LayoutCommand(string romPath, string? layoutPath, string? writePath, bool sc
             layout = ChecksumLayout.FromMe7Rom(image.Span, fw.BaseAddress != 0 ? fw.BaseAddress : 0x00800000,
                 Path.GetFileNameWithoutExtension(romPath), out var found);
             Console.WriteLine($"scanned {Path.GetFileName(romPath)}: " +
-                              $"{found.MultipointBlocks} multipoint descriptors at 0x{found.MultipointTable:X}, " +
-                              $"main ranges {(found.MainStore >= 0 ? $"stored at 0x{found.MainStore:X}" : "not found")}");
+                              $"{found.MultipointBlocks} multipoint descriptors at 0x{found.MultipointTable:X6}, " +
+                              $"main ranges {(found.MainStore >= 0 ? $"stored at 0x{found.MainStore:X6}" : "not found")}");
         }
         else if (layoutPath!.EndsWith(".ini", StringComparison.OrdinalIgnoreCase))
         {
@@ -365,19 +366,50 @@ int LayoutCommand(string romPath, string? layoutPath, string? writePath, bool sc
     foreach (var r in results)
     {
         var b = r.Block;
-        Console.WriteLine($"  {(r.IsValid ? "OK  " : "FAIL")} {b.Name,-26} {b.AlgorithmName,-14} store 0x{b.StoreAddress:X}" +
-                          (b.ComplementAddress is { } c ? $"+inv 0x{c:X}" : "         ") +
-                          $" [{string.Join(", ", b.Ranges.Select(x => $"0x{x.Start:X}-0x{x.End - 1:X}"))}]" +
+        Console.WriteLine($"  {(r.IsValid ? "OK  " : "FAIL")} {b.Name,-26} {b.AlgorithmName,-14} store 0x{b.StoreAddress:X6}" +
+                          (b.ComplementAddress is { } c ? $"+inv 0x{c:X6}" : "           ") +
+                          $" [{string.Join(", ", b.Ranges.Select(x => $"0x{x.Start:X6}-0x{x.End - 1:X6}"))}]" +
                           (r.IsValid ? "" : $"  stored 0x{r.Stored:X} calculated 0x{r.Calculated:X}"));
     }
     int bad = results.Count(r => !r.IsValid);
+    bool outputVerified = false;
+    if (writeRomPath != null)
+    {
+        try
+        {
+            string inputFullPath = Path.GetFullPath(romPath);
+            string outputFullPath = Path.GetFullPath(writeRomPath);
+            if (string.Equals(inputFullPath, outputFullPath, StringComparison.OrdinalIgnoreCase))
+                throw new IOException("Refusing to overwrite the input ROM; choose a different --write-rom path.");
+
+            int fixedBlocks = ChecksumEngine.FixAll(image, layout.Blocks);
+            var outputResults = layout.Verify(image);
+            int outputBad = outputResults.Count(r => !r.IsValid);
+            if (outputBad != 0)
+                throw new InvalidOperationException($"The corrected copy still has {outputBad} failing checksum(s); it was not written.");
+
+            // Preserve source format and base address (raw BIN, Intel HEX or Motorola S-record).
+            FirmwareFile.Save(outputFullPath, image.Span, fw.BaseAddress, fw.Format);
+            outputVerified = true;
+            Console.WriteLine($"{fixedBlocks} block(s) corrected; output verifies {outputResults.Count}/{outputResults.Count}: {outputFullPath}");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or ArgumentException)
+        {
+            Console.Error.WriteLine($"Could not write a verified corrected copy: {ex.Message}");
+            return 1;
+        }
+    }
     if (writePath != null)
     {
         layout.Save(writePath);
         Console.WriteLine($"Written {writePath}");
     }
-    Console.WriteLine(bad == 0 ? $"{results.Count} blocks, all verify against this ROM." : $"{bad} of {results.Count} blocks do not verify against this ROM.");
-    return bad == 0 ? 0 : 1;
+    Console.WriteLine(bad == 0
+        ? $"{results.Count} blocks, all verify against this ROM."
+        : outputVerified
+            ? $"Input ROM: {bad} of {results.Count} blocks were stale; the corrected output verifies."
+            : $"{bad} of {results.Count} blocks do not verify against this ROM.");
+    return bad == 0 || outputVerified ? 0 : 1;
 }
 
 static double Entropy(byte[] data)

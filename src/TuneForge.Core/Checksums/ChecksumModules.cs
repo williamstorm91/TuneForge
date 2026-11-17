@@ -59,10 +59,10 @@ public sealed class CrcModule : IChecksumModule
     private readonly uint[] _table = new uint[256];
     private readonly uint _mask;
 
-    public CrcModule(string name, int width, uint poly, uint init, bool refIn, bool refOut, uint xorOut, string description = "")
+    public CrcModule(string name, int width, uint poly, uint init, bool refIn, bool refOut, uint xorOut, string description = "", string family = "")
     {
         if (width is not (8 or 16 or 24 or 32)) throw new ArgumentException("CRC width must be 8, 16, 24 or 32 bits.");
-        Name = name; Width = width; Poly = poly; Init = init; RefIn = refIn; RefOut = refOut; XorOut = xorOut;
+        Name = name; Width = width; Poly = poly; Init = init; RefIn = refIn; RefOut = refOut; XorOut = xorOut; Family = family;
         _mask = width == 32 ? 0xFFFFFFFF : (1u << width) - 1;
         Description = description.Length > 0 ? description
             : $"CRC-{width}, poly 0x{poly:X}, init 0x{init:X}, {(refIn ? "reflected" : "not reflected")}, xorout 0x{xorOut:X}";
@@ -85,6 +85,7 @@ public sealed class CrcModule : IChecksumModule
 
     public string Name { get; }
     public string Description { get; }
+    public string Family { get; }
     public int Width { get; }
     public uint Poly { get; }
     public uint Init { get; }
@@ -125,9 +126,10 @@ public sealed class CrcModule : IChecksumModule
 }
 
 /// <summary>Configurable additive checksum: sum or XOR of 1/2/4-byte words, optional end-around carry.</summary>
-public sealed class SumModule(string name, int wordSize, int resultSize, bool xor = false, bool endAroundCarry = false, string description = "") : IChecksumModule
+public sealed class SumModule(string name, int wordSize, int resultSize, bool xor = false, bool endAroundCarry = false, string description = "", string family = "") : IChecksumModule
 {
     public string Name { get; } = name;
+    public string Family { get; } = family;
     public string Description { get; } = description.Length > 0 ? description
         : $"{(xor ? "XOR" : "sum")} of {wordSize * 8}-bit words{(endAroundCarry ? " with end-around carry" : "")}, {resultSize * 8}-bit result";
     public int WordSize { get; } = wordSize is 1 or 2 or 4 ? wordSize : throw new ArgumentException("Word size must be 1, 2 or 4.");
@@ -164,6 +166,8 @@ public sealed class ChecksumModuleDefinition
     public string Type { get; set; } = "crc";
     public string Name { get; set; } = "";
     public string Description { get; set; } = "";
+    /// <summary>ECU family this definition is intended for; descriptive metadata, not evidence of compatibility.</summary>
+    public string Family { get; set; } = "";
 
     // CRC
     public int Width { get; set; } = 16;
@@ -181,20 +185,20 @@ public sealed class ChecksumModuleDefinition
 
     public IChecksumModule Build() => Type.ToLowerInvariant() switch
     {
-        "crc" => new CrcModule(Name, Width, Num(Poly), Num(Init), RefIn, RefOut, Num(XorOut), Description),
-        "sum" => new SumModule(Name, WordSize, ResultSize, Xor, EndAroundCarry, Description),
+        "crc" => new CrcModule(Name, Width, Num(Poly), Num(Init), RefIn, RefOut, Num(XorOut), Description, Family),
+        "sum" => new SumModule(Name, WordSize, ResultSize, Xor, EndAroundCarry, Description, Family),
         _ => throw new FormatException($"Unknown module type '{Type}' (use \"crc\" or \"sum\")."),
     };
 
     public static ChecksumModuleDefinition From(CrcModule m) => new()
     {
-        Type = "crc", Name = m.Name, Description = m.Description, Width = m.Width, Poly = $"0x{m.Poly:X}", Init = $"0x{m.Init:X}",
+        Type = "crc", Name = m.Name, Description = m.Description, Family = m.Family, Width = m.Width, Poly = $"0x{m.Poly:X}", Init = $"0x{m.Init:X}",
         RefIn = m.RefIn, RefOut = m.RefOut, XorOut = $"0x{m.XorOut:X}",
     };
 
     public static ChecksumModuleDefinition From(SumModule m) => new()
     {
-        Type = "sum", Name = m.Name, Description = m.Description, WordSize = m.WordSize, ResultSize = m.ResultSize, Xor = m.Xor, EndAroundCarry = m.EndAroundCarry,
+        Type = "sum", Name = m.Name, Description = m.Description, Family = m.Family, WordSize = m.WordSize, ResultSize = m.ResultSize, Xor = m.Xor, EndAroundCarry = m.EndAroundCarry,
     };
 
     private static uint Num(string s)
@@ -238,63 +242,122 @@ public static class ChecksumModules
         lock (Gate) _entries[module.Name] = new Entry(module, source, origin);
     }
 
-    /// <summary>Resets to the built-ins and loads every definition file and plugin in <paramref name="folder"/>.</summary>
+    /// <summary>
+    /// Resets to the built-ins and loads every definition file and plugin in <paramref name="folder"/>. A module with a
+    /// name already claimed by a built-in or earlier file is reported and skipped: a plugin must not silently change
+    /// what an existing project checksum name means.
+    /// </summary>
     public static void Load(string folder)
     {
         var messages = new List<string>();
         var entries = BuiltIns();
+
+        bool AddModule(IChecksumModule? module, ModuleSource source, string origin)
+        {
+            if (module == null) return false;
+            if (string.IsNullOrWhiteSpace(module.Name))
+            {
+                messages.Add($"{origin}: a checksum module has no name; skipped.");
+                return false;
+            }
+            if (module.ResultSize is not (1 or 2 or 4))
+            {
+                messages.Add($"{origin}: module '{module.Name}' has unsupported result size {module.ResultSize}; skipped.");
+                return false;
+            }
+            if (entries.ContainsKey(module.Name))
+            {
+                messages.Add($"{origin}: module '{module.Name}' duplicates an existing module; the earlier module was kept.");
+                return false;
+            }
+            entries.Add(module.Name, new Entry(module, source, origin));
+            return true;
+        }
+
         if (Directory.Exists(folder))
         {
             foreach (var file in Directory.EnumerateFiles(folder, "*.json").Order())
             {
-                try
+                string origin = Path.GetFileName(file);
+                DefinitionFile? definition;
+                try { definition = JsonSerializer.Deserialize<DefinitionFile>(File.ReadAllText(file), Json); }
+                catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException)
                 {
-                    var def = JsonSerializer.Deserialize<DefinitionFile>(File.ReadAllText(file), Json);
-                    foreach (var d in def?.Modules ?? [])
-                    {
-                        if (string.IsNullOrWhiteSpace(d.Name)) { messages.Add($"{Path.GetFileName(file)}: a module has no name."); continue; }
-                        entries[d.Name] = new Entry(d.Build(), ModuleSource.DefinitionFile, Path.GetFileName(file));
-                    }
+                    messages.Add($"{origin}: {ex.Message}");
+                    continue;
                 }
-                catch (Exception ex) when (ex is JsonException or FormatException or ArgumentException or OverflowException or IOException)
+
+                foreach (var item in definition?.Modules ?? [])
                 {
-                    messages.Add($"{Path.GetFileName(file)}: {ex.Message}");
+                    try { AddModule(item.Build(), ModuleSource.DefinitionFile, origin); }
+                    catch (Exception ex) when (ex is FormatException or ArgumentException or OverflowException)
+                    {
+                        messages.Add($"{origin}: module '{item.Name}': {ex.Message}");
+                    }
                 }
             }
             foreach (var dll in Directory.EnumerateFiles(folder, "*.dll").Order())
             {
+                string origin = Path.GetFileName(dll);
+                int loaded = 0;
+                Type[] types;
                 try
                 {
-                    var asm = Assembly.LoadFrom(dll);
-                    int n = 0;
-                    foreach (var t in asm.GetExportedTypes())
-                    {
-                        if (t.IsAbstract || !typeof(IChecksumModule).IsAssignableFrom(t) || t.GetConstructor(Type.EmptyTypes) == null) continue;
-                        var m = (IChecksumModule)Activator.CreateInstance(t)!;
-                        entries[m.Name] = new Entry(m, ModuleSource.Plugin, Path.GetFileName(dll));
-                        n++;
-                    }
-                    if (n == 0) messages.Add($"{Path.GetFileName(dll)}: no checksum modules found in the assembly.");
+                    var assembly = Assembly.LoadFrom(dll);
+                    types = assembly.GetExportedTypes();
                 }
-                catch (Exception ex) when (ex is BadImageFormatException or FileLoadException or ReflectionTypeLoadException or TargetInvocationException or IOException or TypeLoadException)
+                catch (ReflectionTypeLoadException ex)
                 {
-                    messages.Add($"{Path.GetFileName(dll)}: {ex.Message}");
+                    types = ex.Types.OfType<Type>().ToArray();
+                    messages.Add($"{origin}: some types could not load: {string.Join("; ", ex.LoaderExceptions.Where(e => e != null).Select(e => e!.Message).Take(3))}");
                 }
+                catch (Exception ex) when (ex is BadImageFormatException or FileLoadException or IOException or TypeLoadException or UnauthorizedAccessException)
+                {
+                    messages.Add($"{origin}: {ex.Message}");
+                    continue;
+                }
+
+                foreach (var type in types)
+                {
+                    if (type.IsAbstract || type.IsInterface || !typeof(IChecksumModule).IsAssignableFrom(type) || type.GetConstructor(Type.EmptyTypes) == null)
+                        continue;
+                    try
+                    {
+                        var module = (IChecksumModule)Activator.CreateInstance(type)!;
+                        if (AddModule(module, ModuleSource.Plugin, origin)) loaded++;
+                    }
+                    catch (Exception ex) when (ex is TargetInvocationException or MemberAccessException or ArgumentException or TypeLoadException)
+                    {
+                        messages.Add($"{origin}: could not construct {type.FullName}: {ex.GetBaseException().Message}");
+                    }
+                }
+                if (loaded == 0 && !messages.Any(m => m.StartsWith(origin + ":", StringComparison.Ordinal)))
+                    messages.Add($"{origin}: no usable checksum modules found in the assembly.");
             }
         }
         lock (Gate) { _entries = entries; LoadMessages = messages; }
     }
 
-    /// <summary>Adds (or replaces) a module in a definition file in the folder and registers it.</summary>
+    /// <summary>Adds or replaces a module definition in a JSON file, without replacing built-ins or DLL plugins.</summary>
     public static void SaveDefinition(string folder, ChecksumModuleDefinition def, string fileName = "my-modules.json")
     {
+        ArgumentNullException.ThrowIfNull(def);
+        if (string.IsNullOrWhiteSpace(def.Name)) throw new ArgumentException("A checksum module needs a name.", nameof(def));
+        var built = def.Build();
+        if (built.ResultSize is not (1 or 2 or 4)) throw new ArgumentException($"Unsupported module result size {built.ResultSize}.", nameof(def));
+
         Directory.CreateDirectory(folder);
         string path = Path.Combine(folder, fileName);
         var file = File.Exists(path) ? JsonSerializer.Deserialize<DefinitionFile>(File.ReadAllText(path), Json) ?? new([]) : new DefinitionFile([]);
-        file.Modules.RemoveAll(m => m.Name == def.Name);
-        file.Modules.Add(def);
-        File.WriteAllText(path, JsonSerializer.Serialize(file, Json));
-        Register(def.Build(), ModuleSource.DefinitionFile, fileName);
+        lock (Gate)
+        {
+            if (_entries.TryGetValue(def.Name, out var current) && current.Source != ModuleSource.DefinitionFile)
+                throw new InvalidOperationException($"Module '{def.Name}' is already provided by {current.Source} and will not be replaced.");
+            file.Modules.RemoveAll(m => string.Equals(m.Name, def.Name, StringComparison.OrdinalIgnoreCase));
+            file.Modules.Add(def);
+            File.WriteAllText(path, JsonSerializer.Serialize(file, Json));
+            _entries[def.Name] = new Entry(built, ModuleSource.DefinitionFile, fileName);
+        }
     }
 
     /// <summary>The built-in CRC catalogue (check values for "123456789" in the comments).</summary>
