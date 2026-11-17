@@ -18,7 +18,7 @@ You can pass a `.bin` or `.tfp` path as the first argument, or drop a file on th
 |---|---|
 | `src/TuneForge.Core` | Engine, no UI: binary access, map definitions and scaling, projects and versions (`.tfp`), diff, checksum engine, XDF and A2L import |
 | `src/TuneForge.App` | WPF app: hex view, map table editor, 2D/3D chart, compare, checksum manager |
-| `tests/TuneForge.Core.Tests` | xUnit tests (36), including checksum reference vectors and the WinOLS test-map layout |
+| `tests/TuneForge.Core.Tests` | xUnit tests (138), including checksum reference vectors and the WinOLS test-map layout |
 
 ## Project format (`.tfp`)
 A zip archive with `project.json` (metadata, maps, checksum blocks, versions with SHA-256) and `versions/{id}.bin`, one raw image per version. It's open and documented, and saves are atomic (written to a temp file, then swapped in). Loading checks each version's hash.
@@ -92,9 +92,44 @@ dotnet run --project tools/TuneForge.LicenseTool -- issue --key ../licensing-key
 
   It shows progress, can be cancelled, keeps going past failures, and saves a CSV log. Double-click a result to show the file in Explorer.
 
+## Added in v0.5
+- **Undo for map definitions.** New map, edit properties, duplicate, delete, import (XDF/A2L) and Find maps are undoable. Ctrl+Z / Ctrl+Y undo whichever happened last, a definition change or a binary edit (the two histories share one sequence). Undo restores definitions in place, so open map tabs stay open, and a deleted map comes back as the same map.
+- **Non-linear scaling.** Besides factor/offset, a scaling can be a rational function or a lookup table (interpolated or stepped). It's stored in `.tfp`, shown in the map header, and kept when you edit other properties. The +/− keys step whole raw values, so they work with any scaling.
+- **A2L import:**
+  - `RAT_FUNC` of any form (for example 1/x), `TAB_INTP` / `TAB_NOINTP` through `COMPU_TAB`, and `TAB_VERB` shown as raw numbers;
+  - axis point counts stored in the binary (`NO_AXIS_PTS_X/Y`) are read from the original, so maps get their real size and the values behind a short axis land at the right address;
+  - `STATIC_RECORD_LAYOUT` (space reserved for the maximum size).
+- **Map finder without count fields.** Two new passes:
+  - *data only*: blocks that are smooth in two dimensions with a jump at every row end. Rising values of the right length just in front are used as the axes. Smooth 1-D data (ramps, long curves) is not taken for a map, and 8-bit tables are not misread as 16-bit;
+  - *axes without counts*: `[axis][axis][values]`.
+
+  The test dump's 16×16 map is now found with both axes. Random data still gives no hits, and a 4 MB file takes about 1.5 s. The inline finder no longer takes the start of an evenly rising run for count fields.
+- **Dark theme** (View › Theme: Light, Dark or Follow Windows), switchable while the app runs. Dark mode uses WPF's Fluent dark styles for standard controls; the hexdump, map table, heat colours, charts and status colours have their own dark palette. Light mode looks as before.
+
+## Added in v0.6
+- **Formulas.** A scaling can be any formula in X, e.g. `X*0.75-40`, `sqrt(X)*2` or `2^(X/16)` (operators + − * / ^, functions sqrt, exp, ln, log10, abs, trig, pow, min, max, round, hex constants). Type one in Map properties › Formula; raw values are found by solving the formula, so editing works too. Non-linear TunerPro equations and A2L `FORM` conversions (with `FORMULA_INV` when given) now import as formulas instead of raw values.
+- **Text labels.** A2L `COMPU_VTAB` texts (e.g. 0 = off, 1 = on) are shown in the map table in place of the number.
+- **Compare with another map** (Edit menu or Ctrl+P): show a map against another map of the same size in the same version, e.g. bank 1 against bank 2. Difference, difference % and comparison values all refer to it, and Ctrl+R copies cells from it. *Compare with the comparison version* switches back.
+- **Map copies.**
+  - *Find copies of this map* searches the original for byte-identical copies (redundant maps) and adds definitions for the ones you choose. Axes move with a copy when the same axis bytes sit at the same distance.
+  - *Write this map to its copies* writes your edit into every copy as one undo step.
+- **Map finder, square maps:** X and Y are now chosen from the data. Along a row the values follow the X axis spacing, so an unevenly spaced axis gives it away. With two evenly spaced axes, the axis stored right in front of the data is X, which matches the WinOLS test dump.
+- **Fixes:** the narrow toolbar dropdowns are readable in dark mode; theme switching is in the command palette.
+
+## Added in v0.7
+- **Checksum modules (plugins).** A checksum block can use a named module (Algorithm: Module), managed in Miscellaneous › Checksum modules…:
+  - a built-in CRC catalogue: CRC-8 (incl. SAE-J1850, AUTOSAR), CRC-16 (ARC, MODBUS, CCITT-FALSE, XMODEM, KERMIT, X-25, BUYPASS), CRC-32 (incl. BZIP2, MPEG-2, POSIX, JAMCRC, CRC-32C), XOR8/16 and a one's complement Sum16. Every CRC is tested against its published check value;
+  - definition files (`*.json`) describing any CRC (width, polynomial, init, reflection, final XOR) or sum. The *New CRC module* dialog shows the check value as you type;
+  - plugin DLLs implementing `IChecksumModule` for algorithms that need code. See [docs/checksum-modules.md](docs/checksum-modules.md).
+- **More built-in checksums:** Adler-32, Fletcher-16 and Fletcher-32.
+- **Intel HEX and Motorola S-record.** They open like raw dumps (recognised by content, so raw dumps saved as `.hex` still open raw); gaps are filled with FF. The base address is kept in the project, shown as the ECU address in the status bar, and used to rebase A2L imports. Export offers bin, Intel HEX or S-record, defaulting to the original's format. Import as new version reads them too.
+- **Edit axis values:** double-click an X or Y axis header in the map table to change that axis point in the binary (one undo step; it warns if the axis stops rising).
+- **Hexdump byte tools** (Selection menu): copy bytes as hex (Ctrl+C), paste hex bytes at the cursor (Ctrl+V), fill the selection with a byte pattern, and take the selection from the comparison version.
+- **Selection statistics:** the status bar shows min, max and average of the selected elements. Its tooltip adds Sum8, Sum16 and CRC-32 of the selected bytes, which helps when hunting checksums.
+
 ## Roadmap (not built yet)
 1. Built-in presets for specific ECU families, made and verified from real customer originals (the detector plus "Save as preset" is the workflow for building them)
 2. Code signing certificate for the exe and MSI (stops SmartScreen warnings), online activation and licence revocation
-4. Undo for map-definition edits. Map finder: layouts without count fields, and auto-detecting scaling
-5. A2L: non-linear COMPU_TAB, NO_AXIS_PTS read from the image, more record-layout variants
-6. Dark theme, dockable/floating panels, multi-map compare
+4. Map finder: auto-detecting scaling (recognising rpm, load and temperature axes)
+5. A2L: more record-layout variants (`ALTERNATE_*`, `SRC_ADDR_*`); editing text-labelled values from a list
+6. Dockable/floating panels, multi-map compare
