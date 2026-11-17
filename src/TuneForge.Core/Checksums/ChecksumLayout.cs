@@ -279,10 +279,11 @@ public sealed class ChecksumLayout
 
         // ---- multipoint descriptors: the longest plausible chain -------------------------------
         int tableAt = -1, count = 0;
+        const int MaxDescriptors = 4096;      // a 1 MB ROM needs 64; the cap bounds the walk on a crafted file
         for (int o = 0; o + 16 <= length; o += 2)
         {
             int run = 0;
-            for (int at = o; at + 16 <= length; at += 16, run++)
+            for (int at = o; at + 16 <= length && run < MaxDescriptors; at += 16, run++)
             {
                 uint start = ChecksumMath.ReadU32(rom, at, false);
                 uint end = ChecksumMath.ReadU32(rom, at + 4, false);

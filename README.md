@@ -150,6 +150,10 @@ dotnet run --project tools/TuneForge.LicenseTool -- issue --key ../licensing-key
   one row per map with its scaling, units, limits, shape, folder and both axes; Maps › Export all maps as a WinOLS map
   list writes the same 64 columns WinOLS uses, so the file opens there. Checked against a file WinOLS wrote, and the
   round trip is covered by tests. See [docs/winols-map-list.md](docs/winols-map-list.md).
+- **Auto-detect reads a ME7 ROM's tables before guessing.** "Auto-detect…" first reads the multipoint descriptors and the
+  main range table the ROM carries; when they explain the whole file that is the answer and the generic passes are not
+  run at all. When they do not, the dialog says so — "N of M blocks do not reproduce this file, so its data has been
+  edited" — instead of the old "no checksums found", because that case is repairable with *Read from ROM…* + *Correct all*.
 - **Checksums arrive with the file.** Opening a project that defines no checksums reads them out of the ROM and adopts
   them only if they reproduce that ROM exactly — so a stock ME7 file needs no setup, and an already-edited file, whose
   checksums are stale, is left alone rather than trusted. Export then corrects them the usual way.

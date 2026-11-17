@@ -31,11 +31,20 @@ public static class ChecksumDetector
 
         /// <summary>Also try every installed checksum module (CRC catalogue, definition files, plugins) per region.</summary>
         public bool IncludeModules { get; set; } = true;
+
+        /// <summary>
+        /// Read the checksum tables a Bosch ME7 ROM carries (multipoint descriptors and the main ranges) before trying
+        /// layouts generically. When they explain the whole file they are the answer, and the generic passes are not
+        /// run, because on a ME7 image they only add guesses around the tables that were just read exactly.
+        /// </summary>
+        public bool FindMe7Tables { get; set; } = true;
     }
 
     public static List<DetectedChecksum> Detect(BinaryImage original, Options? options = null)
     {
         options ??= new Options();
+        if (options.FindMe7Tables && FindMe7(original) is { Count: > 0 } me7) return me7;
+
         var found = new List<DetectedChecksum>();
         if (options.FindTables) found.AddRange(FindTables(original));
         if (options.FindRegionChecksums) found.AddRange(FindRegionChecksums(original, options));
@@ -48,6 +57,27 @@ public static class ChecksumDetector
         var ordered = unique.OrderBy(f => f.Block.Ranges.Sum(r => r.Length)).ToList();
         foreach (var f in ordered) f.Block.Name = $"{f.Method} {n++}";
         return ordered;
+    }
+
+    /// <summary>
+    /// Strategy 0: the ROM's own tables. A Bosch ME7 image states its checksums in data - 16-byte descriptors of
+    /// <c>start, end, value, ~value</c> for the multipoint blocks, and a two-range table for the main checksum - so they
+    /// are read rather than guessed, and only returned when every one of them reproduces the file. An image whose map
+    /// data was edited has stale checksums and yields nothing here, which is what the caller needs to know: those blocks
+    /// have to be repaired, not adopted.
+    /// </summary>
+    private static List<DetectedChecksum>? FindMe7(BinaryImage image)
+    {
+        if (image.Length < 0x8000) return null;
+        if (!ChecksumLayout.TryAdoptFromMe7Rom(image, 0x00800000, out var layout, out _)) return null;
+        int n = 1;
+        var blocks = new List<DetectedChecksum>();
+        foreach (var block in layout.Blocks)
+        {
+            block.Name = $"ME7 table {n++} 0x{block.Ranges[0].Start + layout.BaseAddress:X}-0x{block.Ranges[0].End - 1 + layout.BaseAddress:X}";
+            blocks.Add(new DetectedChecksum(block, "ME7 table", DetectionConfidence.High));
+        }
+        return blocks;
     }
 
     // ---------------- strategy 1: descriptor tables ----------------

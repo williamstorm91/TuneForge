@@ -117,6 +117,23 @@ public class Me7RomTests
     }
 
     [Fact]
+    public void AutoDetectionReadsTheTablesInsteadOfGuessing()
+    {
+        var image = RealRom();
+        if (image == null) return;
+
+        // On a stock ME7 file, autodetect has an exact answer and does not fall back to the generic passes.
+        var layout = ChecksumLayout.FromMe7Rom(image.Span, Base, "8N0906018CB");
+        ChecksumEngine.FixAll(image, layout.Blocks);
+
+        var found = ChecksumDetector.Detect(image);
+        Assert.Equal(65, found.Count);
+        Assert.All(found, f => Assert.Equal(DetectionConfidence.High, f.Confidence));
+        Assert.All(found, f => Assert.Equal("ME7 table", f.Method));
+        Assert.Equal("ME7 table 65 0x800000-0x80FBFF", found.Single(f => f.Block.Ranges.Count == 2).Block.Name);
+    }
+
+    [Fact]
     public void AModifiedRomYieldsNoAdoptedLayout()
     {
         var image = RealRom();

@@ -105,6 +105,24 @@ public sealed class ChecksumWindow : Window
         finally { System.Windows.Input.Mouse.OverrideCursor = null; }
         if (found.Count == 0)
         {
+            // Before saying "nothing found", check whether the file carries ME7 tables whose values no longer match: that
+            // is not an unknown algorithm, it is an edited file, and the user can do something about it.
+            try
+            {
+                var scanned = ChecksumLayout.FromMe7Rom(_original.Span, 0x00800000, "ME7");
+                var results = scanned.Verify(_original);
+                int stale = results.Count(r => !r.IsValid);
+                MessageBox.Show(this,
+                    $"This original carries {results.Count} ME7 checksum block(s) in its own tables, but {stale} of them " +
+                    "do not reproduce the file, so its data has been edited since they were written.\n\n" +
+                    "Use \"Read from ROM…\" to load them anyway - \"Correct all\" then repairs the file.",
+                    Title, MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+            catch (Exception ex) when (ex is FormatException or System.IO.InvalidDataException)
+            {
+                // no tables either: fall through to the generic message
+            }
             MessageBox.Show(this, "No checksums of a known layout were found in the original.\n\nThe ECU may use an algorithm the detector doesn't know (or a signature). Define blocks by hand, or apply a preset.", Title);
             return;
         }
