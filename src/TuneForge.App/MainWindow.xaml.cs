@@ -958,6 +958,81 @@ public partial class MainWindow : Window
         }
     }
 
+    /// <summary>
+    /// Saves this project's definitions as a map database: one rule per map, with its position recorded relative to a
+    /// text anchor found in the original so the database also fits the same software at another base address.
+    /// </summary>
+    private void LearnMapDatabase_Click(object sender, RoutedEventArgs e)
+    {
+        if (_project == null) return;
+        if (_project.Maps.Count == 0)
+        {
+            MessageBox.Show(this, "This project has no maps to learn from. Import an A2L, DAMOS file, map pack or map list first.",
+                "Map database", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+        var dlg = new SaveFileDialog
+        {
+            Filter = "TuneForge map database (*.mapdb)|*.mapdb",
+            FileName = SafeName(_project.Name) + ".mapdb",
+        };
+        if (dlg.ShowDialog(this) != true) return;
+        try
+        {
+            Mouse.OverrideCursor = Cursors.Wait;
+            var db = MapDatabase.Learn(_project.Maps, _project.Original.Image, name: _project.Name,
+                software: _project.Info.SoftwareNumber);
+            db.Save(dlg.FileName);
+
+            // learn nothing you cannot reproduce: the database has to re-find what it was learned from
+            var check = db.Apply(_project.Original.Image, positionOnly: true);
+            string anchorLine = db.Anchors.Count > 0
+                ? "Anchor: \"" + db.Anchors[0].Text + "\"" + Environment.NewLine
+                : "No anchor text was found; rules match by shape only." + Environment.NewLine;
+            string missing = check.Matches.Count < db.Rules.Count
+                ? Environment.NewLine + Environment.NewLine + "Some rules could not be re-found - the database is incomplete."
+                : "";
+            MessageBox.Show(this,
+                $"{db.Rules.Count} rule(s) written to {Path.GetFileName(dlg.FileName)}." + Environment.NewLine +
+                anchorLine +
+                $"Re-applied to this original: {check.Matches.Count} of {db.Rules.Count} found." + missing,
+                "Map database", MessageBoxButton.OK,
+                check.Matches.Count == db.Rules.Count ? MessageBoxImage.Information : MessageBoxImage.Warning);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or FormatException)
+        {
+            MessageBox.Show(this, "Could not write the database:" + Environment.NewLine + ex.Message,
+                "Map database", MessageBoxButton.OK, MessageBoxImage.Error);
+        }
+        finally { Mouse.OverrideCursor = null; }
+    }
+
+    /// <summary>
+    /// Applies a map database to the original: every rule whose anchor is present is matched, and the maps it names are
+    /// added to the project. Rules that only match by shape are added too, but the summary says how many, because a
+    /// shape match is weaker evidence than a position match and is worth checking.
+    /// </summary>
+    private void ApplyMapDatabase_Click(object sender, RoutedEventArgs e)
+    {
+        if (_project == null) return;
+        var dlg = new OpenFileDialog { Filter = "TuneForge map database (*.mapdb)|*.mapdb" };
+        if (dlg.ShowDialog(this) != true) return;
+        RunImport(() =>
+        {
+            var db = MapDatabase.Load(dlg.FileName);
+            var result = db.Apply(_project.Original.Image);
+            var warnings = new List<string>(result.Warnings);
+            if (result.Matches.Count == 0)
+                warnings.Insert(0, db.Anchors.Count > 0
+                    ? $"None of the {db.Rules.Count} rules apply: '{db.Anchors[0].Text}' is not in this file, so it is a different software version."
+                    : $"None of the {db.Rules.Count} rules matched this file.");
+            var imported = new ImportResult();
+            imported.Maps.AddRange(result.Maps);
+            imported.Warnings.AddRange(warnings);
+            return imported;
+        }, Path.GetFileName(dlg.FileName) + " (map database)");
+    }
+
     private void RunImport(Func<ImportResult> import, string name)
     {
         try

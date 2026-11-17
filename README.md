@@ -169,6 +169,11 @@ dotnet run --project tools/TuneForge.LicenseTool -- issue --key ../licensing-key
 - **`tf-inspect`** (the verification CLI in `tools/`) gained `dam`, `layout`, `kp` and `csv`: both check a description against a ROM,
   and `dam` scores big- and little-endian reading by how many values land inside the limits the file states.
 
+- **Map database (rules).** Learn one rule per map from any description file the engine reads (`.kp`, `.a2l`, `.dam`,
+  WinOLS map list), with each position recorded relative to a software-version string found in the ROM, then apply the
+  database to unknowns: Export & import › Map database. On the reference data that is 4,266 rules, all 4,266 re-found at
+  the pack's address and shape, and none of them fired on a Siemens MS43 image. See [docs/map-database.md](docs/map-database.md).
+
 ## Where this stands against WinOLS 5
 
 [docs/winols5-parity.md](docs/winols5-parity.md) checks every feature WinOLS 5.94 documents in its (free) 326-page manual

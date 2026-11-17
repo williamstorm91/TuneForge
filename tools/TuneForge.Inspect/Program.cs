@@ -41,6 +41,7 @@ switch (command)
     case "dam": return DamosCommand(path, ValueOf("--rom"), Has("--little"), limit);
     case "kp": return KpCommand(path, ValueOf("--rom"), limit);
     case "csv": return CsvCommand(path, limit);
+    case "mapdb": return MapDbCommand(path, rest, ValueOf("--out"), ValueOf("--anchor"), ValueOf("--against"), ValueOf("--name"), limit);
     default: Usage(); return 2;
 }
 
@@ -58,6 +59,10 @@ void Usage()
           maps <rom> [--limit N] [--a2l F] [--kp F]
                                          map finder; with --a2l or --kp, score the hits against known maps
           csv <file.csv> [--limit N]     read a WinOLS map list and report its maps
+          mapdb learn <rom> <defs> --out db.mapdb [--anchor TEXT] [--name N]
+                                         learn a rule database from .kp/.a2l/.dam/.csv definitions that fit the rom
+          mapdb apply <rom> db.mapdb [--against <defs>] [--limit N]
+                                         apply a rule database to a rom; --against scores it on known definitions
           kp <file.kp> [--rom rom.bin] [--limit N]
                                          read a WinOLS map pack and report its maps
           dam <file.dam> [--rom rom.bin] [--little] [--limit N]
@@ -351,6 +356,97 @@ int DamosCommand(string damosPath, string? romPath, bool little, int limit)
     }
     return 0;
 }
+
+int MapDbCommand(string actionArg, List<string> rest, string? outPath, string? anchorText, string? againstPath,
+    string? name, int limit)
+{
+    string action = actionArg.ToLowerInvariant();
+    if (rest.Count < 1 || (action == "learn" && rest.Count < 2)) { Usage(); return 2; }
+    var image = new BinaryImage(FirmwareFile.Load(rest[0]).Data);
+
+    if (action == "learn")
+    {
+        string definitions = rest[1];
+        List<MapDefinition> maps;
+        try { maps = LoadDefinitions(definitions, image); }
+        catch (Exception ex) when (ex is FormatException or IOException or InvalidDataException)
+        {
+            Console.Error.WriteLine($"{Path.GetFileName(definitions)}: {ex.Message}");
+            return 1;
+        }
+        var db = MapDatabase.Learn(maps, image, anchorText ?? "", name ?? Path.GetFileNameWithoutExtension(rest[0]),
+            Path.GetFileNameWithoutExtension(rest[0]));
+        Console.WriteLine($"{Path.GetFileName(definitions)}: {maps.Count} definitions -> {db.Rules.Count} rules");
+        foreach (var n in db.Notes) Console.WriteLine($"  ! {n}");
+        Console.WriteLine($"  anchor: {(db.Anchors.Count > 0 ? $"\"{db.Anchors[0].Text}\"" : "(none, shape matching only)")}");
+
+        var check = db.Apply(image);
+        Console.WriteLine($"  re-applied to the same rom: {check.PositionMatches} by position, {check.ShapeMatches} by shape, " +
+                          $"{db.Rules.Count - check.Matches.Count} unmatched");
+        if (outPath != null)
+        {
+            db.Save(outPath);
+            Console.WriteLine($"  written to {outPath}");
+        }
+        return check.Matches.Count == db.Rules.Count ? 0 : 1;
+    }
+
+    if (action == "apply")
+    {
+        if (rest.Count < 2) { Usage(); return 2; }
+        MapDatabase db;
+        try { db = MapDatabase.Load(rest[1]); }
+        catch (Exception ex) when (ex is FormatException or IOException or InvalidDataException)
+        {
+            Console.Error.WriteLine($"{Path.GetFileName(rest[1])}: {ex.Message}");
+            return 1;
+        }
+        var result = db.Apply(image);
+        Console.WriteLine($"{Path.GetFileName(rest[1])} \"{db.Name}\": {db.Rules.Count} rules -> " +
+                          $"{result.PositionMatches} matched by position, {result.ShapeMatches} by shape");
+        foreach (var w in result.Warnings.Take(limit)) Console.WriteLine($"  ! {w}");
+        if (result.Warnings.Count > limit) Console.WriteLine($"  ... {result.Warnings.Count - limit} more");
+        foreach (var m in result.Matches.OrderBy(m => m.Map.Address).Take(limit))
+            Console.WriteLine($"  0x{m.Map.Address:X6} {m.Map.Columns,3}x{m.Map.Rows,-3} {m.Map.CellType,-7} " +
+                              $"{m.Score,3} {m.Kind,-8} {Trunc(m.Map.Name, 26),-26} {Trunc(m.Map.Folder, 22)}");
+
+        if (againstPath == null) return 0;
+        List<MapDefinition> known;
+        try { known = LoadDefinitions(againstPath, image); }
+        catch (Exception ex) when (ex is FormatException or IOException or InvalidDataException)
+        {
+            Console.Error.WriteLine($"{Path.GetFileName(againstPath)}: {ex.Message}");
+            return 1;
+        }
+        var byName = known.GroupBy(k => k.Name).ToDictionary(g => g.Key, g => g.ToList());
+        int sameAddress = 0, sameShape = 0, found = 0;
+        foreach (var m in result.Matches)
+        {
+            if (!byName.TryGetValue(m.Map.Name, out var candidates)) continue;
+            found++;
+            if (candidates.Any(c => c.Address == m.Map.Address)) sameAddress++;
+            if (candidates.Any(c => c.Address == m.Map.Address && c.Columns == m.Map.Columns && c.Rows == m.Map.Rows)) sameShape++;
+        }
+        Console.WriteLine();
+        Console.WriteLine($"Against {Path.GetFileName(againstPath)} ({known.Count} definitions):");
+        Console.WriteLine($"  {result.Matches.Count(m => byName.ContainsKey(m.Map.Name))} matched maps exist in the reference,");
+        Console.WriteLine($"  {sameAddress} at the reference address, {sameShape} with the reference shape");
+        return sameAddress == found ? 0 : 1;
+    }
+
+    Usage();
+    return 2;
+}
+
+/// <summary>Definitions from any description file the engine reads, chosen by extension.</summary>
+static List<MapDefinition> LoadDefinitions(string path, BinaryImage image) => Path.GetExtension(path).ToLowerInvariant() switch
+{
+    ".kp" => [.. KpReader.Load(path, new KpReader.Options { ImageLength = image.Length }).Maps],
+    ".a2l" => [.. A2lImporter.Load(path, new A2lImporter.Options { ImageLength = image.Length }).Maps],
+    ".csv" => [.. WinOlsCsv.Load(path, new WinOlsCsv.Options { ImageLength = image.Length }).Maps],
+    ".dam" => [.. DamosReader.Load(path, new DamosReader.Options { ImageLength = image.Length }).Maps],
+    var other => throw new FormatException($"cannot read definitions from '{other}' (use .kp, .a2l, .csv or .dam)"),
+};
 
 int LayoutCommand(string romPath, string? layoutPath, string? writePath, bool scan, string? writeRomPath)
 {
