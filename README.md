@@ -169,6 +169,10 @@ dotnet run --project tools/TuneForge.LicenseTool -- issue --key ../licensing-key
 - **`tf-inspect`** (the verification CLI in `tools/`) gained `dam`, `layout`, `kp` and `csv`: both check a description against a ROM,
   and `dam` scores big- and little-endian reading by how many values land inside the limits the file states.
 
+- **Translate map texts.** Edit › Translate map texts applies a CSV glossary to names, descriptions, folders and units —
+  the built-in one covers Bosch's German vocabulary and its written units (`Grad KW` → `°CA`, `Upm` → `rpm`). Whole words
+  only and longest phrase first, so German compounds are not corrupted; one undo step. On the reference DAMOS pack it
+  translates 2,022 of 4,469 definitions. See [docs/translation.md](docs/translation.md).
 - **Insert or delete bytes.** Edit › Insert / delete bytes (as new version): every definition after the change moves with
   the data, ones inside removed bytes are dropped, and ones the change cuts through are moved but marked. It makes a new
   version, so the old file survives, and it says that definitions are project-wide. On the reference ROM a 16-byte insert

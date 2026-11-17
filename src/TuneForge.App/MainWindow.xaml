@@ -98,6 +98,7 @@
                 <MenuItem Header="Insert / delete bytes (as new version)…" Click="Structure_Click" ToolTip="Shift every address after the change; the current version is kept" />
                 <Separator />
                 <MenuItem Header="Map _properties…" InputGestureText="F2" Click="EditMap_Click" />
+                <MenuItem Header="_Translate map texts with a glossary…" Click="Translate_Click" ToolTip="German Bosch texts into English; the glossary is a CSV you can edit" />
                 <MenuItem Header="Du_plicate map" Click="DuplicateMap_Click" />
                 <MenuItem Header="De_lete map" Click="DeleteMap_Click" />
                 <Separator />

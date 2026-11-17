@@ -1389,6 +1389,54 @@ public partial class MainWindow : Window
     /// being quietly relocated. The version you were working on is untouched, which is the point - a structural edit is
     /// the one change that cannot be undone byte by byte.
     /// </summary>
+    /// <summary>
+    /// Translates map names, descriptions, folders and units with a glossary file. The built-in glossary covers Bosch's
+    /// German vocabulary and its written units; the file is CSV so a tuner can extend it and keep it.
+    /// </summary>
+    private void Translate_Click(object sender, RoutedEventArgs e)
+    {
+        if (_project == null || _project.Maps.Count == 0) return;
+        Glossary glossary;
+        var choice = MessageBox.Show(this,
+            "Use the built-in German glossary?" + Environment.NewLine + Environment.NewLine +
+            "Yes: Bosch's German terms and written units.   No: choose your own glossary CSV.",
+            "Translate map texts", MessageBoxButton.YesNoCancel, MessageBoxImage.Question);
+        if (choice == MessageBoxResult.Cancel) return;
+        if (choice == MessageBoxResult.Yes)
+        {
+            glossary = Glossary.BoschGerman();
+        }
+        else
+        {
+            var dlg = new OpenFileDialog { Filter = "Glossary (*.csv)|*.csv" };
+            if (dlg.ShowDialog(this) != true) return;
+            try { glossary = Glossary.Load(dlg.FileName); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                MessageBox.Show(this, "Could not read the glossary:" + Environment.NewLine + ex.Message,
+                    "Translate", MessageBoxButton.OK, MessageBoxImage.Error);
+                return;
+            }
+        }
+
+        int changed = 0;
+        var before = _project.Maps.Select(m => (m.Name, m.Description, m.Folder, m.Unit)).ToList();
+        RecordDefinitions("Translate map texts", () => changed = glossary.ApplyTo(_project.Maps));
+        // the counting happens inside the recorded action, so a dry count is taken first for the message
+        int would = 0;
+        foreach (var (name, description, folder, unit) in before)
+            if (glossary.Translate(name) != name || glossary.Translate(description) != description ||
+                glossary.Translate(folder) != folder || glossary.Translate(unit) != unit) would++;
+
+        RebuildMapRows();
+        _dirty = true;
+        StatusText.Text = would > 0
+            ? $"Translated {would} map(s). Ctrl+Z undoes it."
+            : "No map text matched a glossary entry.";
+        if (would == 0) MessageBox.Show(this, "No map text matched a glossary entry.", "Translate",
+            MessageBoxButton.OK, MessageBoxImage.Information);
+    }
+
     private void Structure_Click(object sender, RoutedEventArgs e)
     {
         if (_project == null || Current == null) return;

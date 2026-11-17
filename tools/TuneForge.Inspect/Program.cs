@@ -46,6 +46,7 @@ switch (command)
     case "xdf": return XdfCommand(rest, path, ValueOf("--out"));
     case "a2lexport": return A2lExportCommand(path, ValueOf("--out"), ValueOf("--rom"));
     case "structure": return StructureCommand(path, ValueOf("--insert"), ValueOf("--delete"), ValueOf("--fill"), ValueOf("--out"));
+    case "translate": return TranslateCommand(path, rest, ValueOf("--glossary"), ValueOf("--out"), ValueOf("--write-glossary"), limit);
     case "identify": return IdentifyCommand(path);
     case "scan": return ScanCommand(path, ValueOf("--db"), ValueOf("--out"), Has("--flat"), Has("--all"));
     default: Usage(); return 2;
@@ -70,6 +71,8 @@ void Usage()
           mapdb apply <rom> db.mapdb [--against <defs>] [--limit N]
           mapdb bulk <folder> db.mapdb --out <dir> [--combined]
                                          apply a database to every read in a folder, writing a map list per file
+          translate <defs> [--glossary file.csv] [--out translated.csv] [--write-glossary builtin.csv]
+                                         translate map texts; without --glossary the built-in German one is used
           structure <rom> (--insert 0xOFF:0xLEN | --delete 0xOFF:0xLEN) [--fill 0xFF] --out new.bin
                                          insert or remove bytes, shifting every address after them
           a2lexport <defs> --out file.a2l [--rom rom.bin]
@@ -373,6 +376,56 @@ int DamosCommand(string damosPath, string? romPath, bool little, int limit)
         }
         Console.WriteLine($"  {order,-6} byte order: {inRange:N0} of {checkedCells:N0} cells inside their stated limits" +
                           (checkedCells > 0 ? $" ({100.0 * inRange / checkedCells:F1}%)" : ""));
+    }
+    return 0;
+}
+
+int TranslateCommand(string defs, List<string> rest, string? glossaryPath, string? outPath, string? writeGlossary, int limit)
+{
+    if (writeGlossary != null)
+    {
+        TuneForge.Core.Maps.Glossary.BoschGerman().Save(writeGlossary);
+        Console.WriteLine($"built-in glossary written to {writeGlossary}");
+        if (defs.Length == 0) return 0;
+    }
+
+    var image = new BinaryImage(new byte[0x01000000]);
+    List<MapDefinition> maps;
+    try { maps = LoadDefinitions(defs, image); }
+    catch (Exception ex) when (ex is FormatException or IOException or InvalidDataException)
+    {
+        Console.Error.WriteLine($"{Path.GetFileName(defs)}: {ex.Message}");
+        return 1;
+    }
+
+    TuneForge.Core.Maps.Glossary glossary;
+    try
+    {
+        glossary = glossaryPath != null ? TuneForge.Core.Maps.Glossary.Load(glossaryPath) : TuneForge.Core.Maps.Glossary.BoschGerman();
+    }
+    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+    {
+        Console.Error.WriteLine($"{glossaryPath}: {ex.Message}");
+        return 1;
+    }
+
+    // remember every description before translating: the sample below then shows the ones that really changed, rather
+    // than the first few, which may differ only past their own truncation point
+    var before = maps.Select(m => m.Description).ToArray();
+    int changed = glossary.ApplyTo(maps);
+    Console.WriteLine($"{Path.GetFileName(defs)}: {maps.Count} definition(s), {changed} translated " +
+                      $"({glossary.Entries.Count} glossary entries)");
+    int shown = 0;
+    for (int i = 0; i < maps.Count && shown < limit; i++)
+    {
+        if (before[i] == maps[i].Description) continue;
+        Console.WriteLine($"  {Trunc(maps[i].Name, 18),-18} {Trunc(before[i], 58),-58} -> {Trunc(maps[i].Description, 58)}");
+        shown++;
+    }
+    if (outPath != null)
+    {
+        TuneForge.Core.Import.WinOlsCsv.Save(outPath, maps, new TuneForge.Core.Import.WinOlsCsv.Options());
+        Console.WriteLine($"written to {outPath}");
     }
     return 0;
 }
