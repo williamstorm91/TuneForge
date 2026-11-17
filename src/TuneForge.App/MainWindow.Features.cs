@@ -57,7 +57,7 @@ public partial class MainWindow
         var type = Hex.DisplayType;
         if (!Hex.Image.Contains(o, type.Size())) { CursorText.Text = ""; return; }
         double v = Hex.Image.ReadRaw(o, type, Hex.Endianness);
-        string text = $"Cursor: {o:X} => {v}";
+        string text = $"Cursor: {o:X}{(_project.BaseAddress != 0 ? $" (ECU {(uint)(_project.BaseAddress + o):X8})" : "")} => {v}";
         if (Hex.Original is { } orig && orig.Contains(o, type.Size()))
         {
             double ov = orig.ReadRaw(o, type, Hex.Endianness);
@@ -65,7 +65,20 @@ public partial class MainWindow
             text += $" ({ov}) -> {(d >= 0 ? "" : "")}{d} ({(ov == 0 ? 0 : d / Math.Abs(ov) * 100):0.00}%)";
         }
         var (s, end) = Hex.Selection;
-        if (end - s > type.Size()) text += $"   Sel: {end - s} bytes";
+        CursorText.ToolTip = null;
+        if (end - s > type.Size())
+        {
+            text += $"   Sel: {end - s} bytes";
+            if (Core.Binary.SelectionStats.Compute(Hex.Image, s, end, type, Hex.Endianness) is { } st)
+            {
+                text += $"  min {st.Min}  max {st.Max}  avg {st.Average:0.##}";
+                CursorText.ToolTip = $"Selection 0x{s:X}–0x{end - 1:X}: {st.Bytes:N0} bytes, {st.Elements:N0} × {type}\n" +
+                                     $"min {st.Min}  max {st.Max}  average {st.Average:0.###}\n" +
+                                     $"Sum8 (32-bit) 0x{st.Sum8:X8}\n" +
+                                     $"Sum16 (32-bit, {(Hex.Endianness == Core.Binary.Endianness.Big ? "HiLo" : "LoHi")}) 0x{st.Sum16:X8}\n" +
+                                     $"CRC-32 0x{st.Crc32:X8}";
+            }
+        }
         text += $"   Width: {Hex.BytesPerRow}";
         if (MapAt(o) is { Length: > 0 } m) text += $"   {m}";
         CursorText.Text = text;
@@ -294,6 +307,7 @@ public partial class MainWindow
         _path = null;
         _dirty = false;
         _histories.Clear();
+        _defs = null;
         _mapRows.Clear();
         VersionBox.ItemsSource = CompareBox.ItemsSource = null;
         Hex.Image = null;

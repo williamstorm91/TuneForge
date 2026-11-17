@@ -106,6 +106,8 @@ public sealed class MapTableView : FrameworkElement
         _max = all.Max();
         double dpi = VisualTreeHelper.GetDpi(this).PixelsPerDip;
         double widest = all.Concat(_x).Select(v => Text.Format(Text.Number(v), Text.Mono, FontSize, Brushes.Black, dpi).Width).DefaultIfEmpty(30).Max();
+        if (_acc.Map.Scaling.Labels is { Count: > 0 } labels)
+            widest = Math.Max(widest, labels.Select(l => Text.Format(l.Text, Text.Mono, FontSize, Brushes.Black, dpi).Width).Max());
         _cellW = Math.Max(44, Math.Ceiling(widest + 14));
         _headerW = Math.Max(52, Math.Ceiling(_y.Select(v => Text.Format(Text.Number(v), Text.Mono, FontSize, Brushes.Black, dpi).Width).DefaultIfEmpty(30).Max() + 16));
         InvalidateMeasure();
@@ -143,8 +145,9 @@ public sealed class MapTableView : FrameworkElement
         t = Math.Clamp(t, -1, 1);
         var target = t > 0 ? Color.FromRgb(0xE0, 0x3B, 0x3B) : Color.FromRgb(0x2F, 0x6B, 0xE0);
         double f = 0.15 + 0.55 * Math.Abs(t);
-        byte L(byte c) => (byte)(255 + (c - 255) * f);
-        var b = new SolidColorBrush(Color.FromRgb(L(target.R), L(target.G), L(target.B)));
+        var bg = Theme.HeatBase;
+        byte L(byte c, byte b0) => (byte)(b0 + (c - b0) * f);
+        var b = new SolidColorBrush(Color.FromRgb(L(target.R, bg.R), L(target.G, bg.G), L(target.B, bg.B)));
         b.Freeze();
         return b;
     }
@@ -200,16 +203,18 @@ public sealed class MapTableView : FrameworkElement
                 double shown = Shown(r, c);
                 var rect = new Rect(x, y, _cellW, _cellH);
                 Brush fill = IsDiffMode
-                    ? (shown == 0 ? Brushes.White : Diverging(maxAbs == 0 ? 0 : shown / maxAbs))
+                    ? (shown == 0 ? Theme.Paper : Diverging(maxAbs == 0 ? 0 : shown / maxAbs))
                     : Heat.Brush(span == 0 ? 0.5 : (shown - _min) / span);
                 dc.DrawRectangle(fill, grid, rect);
                 bool changed = _origValues != null && _origValues[r, c] != v;
                 if (r >= r0 && r <= r1 && c >= c0 && c <= c1)
                     dc.DrawRectangle(new SolidColorBrush(Color.FromArgb(70, 0x1D, 0x4E, 0xD8)), null, rect);
+                string? label = _display == TableDisplay.Values ? _acc.Map.Scaling.LabelFor(_acc.GetRaw(r, c)) : null;
                 string s = (r, c) == _cursor && _typed.Length > 0 ? _typed
+                    : label != null ? label
                     : IsDiffMode && shown == 0 ? "·"
                     : (IsDiffMode && shown > 0 ? "+" : "") + Text.Number(_display == TableDisplay.DifferencePercent && _origValues != null ? Math.Round(shown, 1) : shown);
-                var ft = Text.Format(s, changed ? Text.MonoBold : Text.Mono, FontSize, Brushes.Black, dpi);
+                var ft = Text.Format(s, changed ? Text.MonoBold : Text.Mono, FontSize, Theme.Ink, dpi);
                 dc.DrawText(ft, new Point(x + _cellW - ft.Width - 6, y + (_cellH - ft.Height) / 2));
                 if (changed)
                 {
@@ -236,23 +241,29 @@ public sealed class MapTableView : FrameworkElement
         {
             double x = _headerW + c * _cellW + ox;
             if (x + _cellW < _headerW) continue;
-            var ft = Text.Format(Text.Number(_x[c]), c >= c0 && c <= c1 ? Text.MonoBold : Text.Mono, FontSize, Brushes.DimGray, dpi);
+            var ft = Text.Format(Text.Number(_x[c]), c >= c0 && c <= c1 ? Text.MonoBold : Text.Mono, FontSize, Theme.InkSoft, dpi);
             dc.DrawText(ft, new Point(x + _cellW - ft.Width - 6, (_headerH - ft.Height) / 2));
         }
         for (int r = 0; r < rows; r++)
         {
             double y = _headerH + r * _cellH + oy;
             if (y + _cellH < _headerH) continue;
-            var ft = Text.Format(Text.Number(_y[r]), r >= r0 && r <= r1 ? Text.MonoBold : Text.Mono, FontSize, Brushes.DimGray, dpi);
+            var ft = Text.Format(Text.Number(_y[r]), r >= r0 && r <= r1 ? Text.MonoBold : Text.Mono, FontSize, Theme.InkSoft, dpi);
             dc.DrawText(ft, new Point(_headerW - ft.Width - 8, y + (_cellH - ft.Height) / 2));
         }
         dc.DrawRectangle(headerBg, null, new Rect(0, 0, _headerW, _headerH));
         string corner = _acc.Map.Unit.Length > 0 ? _acc.Map.Unit : "";
-        dc.DrawText(Text.Format(corner, Text.Ui, 11, Brushes.Gray, dpi), new Point(4, 4));
+        dc.DrawText(Text.Format(corner, Text.Ui, 11, Theme.InkMuted, dpi), new Point(4, 4));
     }
 
     protected override void OnMouseDown(MouseButtonEventArgs e)
     {
+        if (e.ClickCount == 2 && HitHeader(e.GetPosition(this)) is { } h)
+        {
+            EditAxisPoint(h.X, h.Index);
+            e.Handled = true;
+            return;
+        }
         Focus();
         if (Hit(e.GetPosition(this)) is { } cell)
         {
@@ -288,6 +299,47 @@ public sealed class MapTableView : FrameworkElement
 
     private double MaxX => Math.Max(0, _headerW + _values.GetLength(1) * _cellW - ActualWidth + 4);
     private double MaxY => Math.Max(0, _headerH + _values.GetLength(0) * _cellH - ActualHeight + 4);
+
+    /// <summary>Axis header under the point: X header row (column index) or Y header column (row index).</summary>
+    private (bool X, int Index)? HitHeader(Point p)
+    {
+        if (_values.Length == 0) return null;
+        if (p.Y < _headerH && p.X >= _headerW)
+        {
+            int c = (int)((p.X - _headerW + _offset.X) / _cellW);
+            return c >= 0 && c < _values.GetLength(1) ? (true, c) : null;
+        }
+        if (p.X < _headerW && p.Y >= _headerH)
+        {
+            int r = (int)((p.Y - _headerH + _offset.Y) / _cellH);
+            return r >= 0 && r < _values.GetLength(0) ? (false, r) : null;
+        }
+        return null;
+    }
+
+    /// <summary>Double-click on an axis header: change that axis point in the binary.</summary>
+    private void EditAxisPoint(bool x, int index)
+    {
+        if (_acc == null) return;
+        var axis = x ? _acc.Map.XAxis : _acc.Map.YAxis;
+        string name = x ? "X" : "Y";
+        if (!Focusable) { Status?.Invoke("The original is read only."); return; }
+        if (axis.Source != Core.Maps.AxisSource.Image)
+        {
+            Status?.Invoke($"The {name} axis is {(axis.Source == Core.Maps.AxisSource.Fixed ? "fixed in the map definition (edit it in Map properties)" : "not defined")}; only axes stored in the binary can be edited here.");
+            return;
+        }
+        double current = x ? _x[index] : _y[index];
+        var owner = Window.GetWindow(this);
+        string? text = owner == null ? null : Dialogs.InputWindow.Ask(owner, $"{name} axis", $"{name} axis point {index + 1}{(axis.Unit.Length > 0 ? $" ({axis.Unit})" : "")}", Text.Number(current));
+        if (text == null) return;
+        if (!Dialogs.FormWindow.TryParseDouble(text, out double v)) { Status?.Invoke($"'{text}' is not a number."); return; }
+        double? stored = _acc.SetAxisValue(x, index, v);
+        AfterEdit();
+        var values = x ? _x : _y;
+        bool rising = values.Zip(values.Skip(1)).All(p => p.Second > p.First);
+        Status?.Invoke($"{name} axis point {index + 1} set to {Text.Number(stored ?? v)}." + (rising ? "" : " Warning: the axis is no longer rising."));
+    }
 
     private (int, int)? Hit(Point p)
     {
@@ -368,8 +420,9 @@ public sealed class MapTableView : FrameworkElement
             case Key.OemPlus or Key.Add or Key.OemMinus or Key.Subtract when _typed.Length == 0:
                 // one raw step up/down
                 bool up = e.Key is Key.OemPlus or Key.Add;
-                double step = Math.Abs(_acc.Map.Scaling.Factor) * (shift ? 10 : 1) * (up ? 1 : -1);
-                _acc.Apply(SelectedCells(), CellOperation.Add, step);
+                // raw steps go in the direction of the physical value, whatever the sign of the scaling
+                int dir = (up ? 1 : -1) * (_acc.Map.Scaling.StepAt(_acc.GetRaw(_cursor.R, _cursor.C)) < 0 ? -1 : 1);
+                _acc.StepRaw(SelectedCells(), dir * (shift ? 10 : 1));
                 AfterEdit();
                 e.Handled = true;
                 break;

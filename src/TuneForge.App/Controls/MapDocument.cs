@@ -27,10 +27,13 @@ public sealed class MapDocument : DockPanel
     public MapDefinition Map { get; }
     public int View { get; private set; } = 4;
 
+    /// <summary>When set, the comparison is this other map (same size) in the current version instead of the same map in the comparison version.</summary>
+    public MapDefinition? CompareWith { get; set; }
+
     public MapDocument(MapDefinition map)
     {
         Map = map;
-        Background = Brushes.White;
+        Background = Theme.Paper;
 
         // header
         var header = new DockPanel { Margin = new Thickness(10, 6, 8, 6), LastChildFill = false };
@@ -47,12 +50,15 @@ public sealed class MapDocument : DockPanel
         header.Children.Add(_sub);
         DockPanel.SetDock(header, Dock.Top);
         Children.Add(header);
-        var line = new Border { Height = 1, Background = (Brush)Application.Current.Resources["Line"] };
+        var line = new Border { Height = 1 };
+        line.SetResourceReference(Border.BackgroundProperty, "Line");
         DockPanel.SetDock(line, Dock.Top);
         Children.Add(line);
 
         // bottom view strip
-        var strip = new Border { Background = (Brush)Application.Current.Resources["Canvas"], BorderBrush = (Brush)Application.Current.Resources["Line"], BorderThickness = new Thickness(0, 1, 0, 0), Padding = new Thickness(6, 2, 6, 2) };
+        var strip = new Border { BorderThickness = new Thickness(0, 1, 0, 0), Padding = new Thickness(6, 2, 6, 2) };
+        strip.SetResourceReference(Border.BackgroundProperty, "Canvas");
+        strip.SetResourceReference(Border.BorderBrushProperty, "Line");
         var sp = new StackPanel { Orientation = Orientation.Horizontal };
         for (int i = 0; i < ViewNames.Length; i++)
         {
@@ -72,7 +78,8 @@ public sealed class MapDocument : DockPanel
         body.RowDefinitions.Add(_splitRow);
         body.RowDefinitions.Add(_chartRow);
         Grid.SetRow(Table, 0);
-        var splitter = new GridSplitter { Height = 5, HorizontalAlignment = HorizontalAlignment.Stretch, Background = (Brush)Application.Current.Resources["Line"] };
+        var splitter = new GridSplitter { Height = 5, HorizontalAlignment = HorizontalAlignment.Stretch };
+        splitter.SetResourceReference(Control.BackgroundProperty, "Line");
         Grid.SetRow(splitter, 1);
         Grid.SetRow(Chart, 2);
         body.Children.Add(Table);
@@ -98,13 +105,23 @@ public sealed class MapDocument : DockPanel
 
     public void SetDisplay(TableDisplay d) => _display.SelectedIndex = (int)d;
 
+    /// <summary>Re-reads theme colours after a light/dark switch.</summary>
+    public void ApplyTheme()
+    {
+        Background = Theme.Paper;
+        _sub.Foreground = Theme.InkMuted;
+        foreach (var v in this.FindVisualChildren()) v.InvalidateVisual();
+    }
+
     public void UpdateHeader(bool readOnly)
     {
         _title.Text = Map.Name;
         _sub.Text = $"{Map.Columns}×{Map.Rows}  ·  {Map.CellType} {(Map.Endianness == Core.Binary.Endianness.Big ? "HiLo" : "LoHi")}  ·  0x{Map.Address:X}" +
-                    (Map.Scaling.Factor != 1 || Map.Scaling.Offset != 0 ? $"  ·  ×{Text.Number(Map.Scaling.Factor)}{(Map.Scaling.Offset != 0 ? (Map.Scaling.Offset > 0 ? " +" : " ") + Text.Number(Map.Scaling.Offset) : "")}" : "") +
+                    (!Map.Scaling.IsLinear ? $"  ·  {Map.Scaling.Describe()}"
+                     : Map.Scaling.Factor != 1 || Map.Scaling.Offset != 0 ? $"  ·  ×{Text.Number(Map.Scaling.Factor)}{(Map.Scaling.Offset != 0 ? (Map.Scaling.Offset > 0 ? " +" : " ") + Text.Number(Map.Scaling.Offset) : "")}" : "") +
                     (Map.Unit.Length > 0 ? $"  ·  {Map.Unit}" : "") +
-                    (readOnly ? "  ·  original (read only)" : "");
+                    (readOnly ? "  ·  original (read only)" : "") +
+                    (CompareWith != null ? $"  ·  compared with {CompareWith.Name}" : "");
     }
 
     public void Load(MapAccessor acc, MapAccessor? original, bool readOnly)

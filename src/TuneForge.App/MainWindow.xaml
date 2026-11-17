@@ -58,8 +58,8 @@
                 <MenuItem Header="Properties: _version…" Click="CommentVersion_Click" />
                 <Separator />
                 <MenuItem Header="_Export &amp; import">
-                    <MenuItem Header="Export current version as _binary…" Click="ExportBin_Click" />
-                    <MenuItem Header="Import binary as new _version…" Click="ImportVersion_Click" />
+                    <MenuItem Header="Export current version (bin, Intel HEX, S-record)…" Click="ExportBin_Click" />
+                    <MenuItem Header="Import file as new _version (bin, HEX, S-record)…" Click="ImportVersion_Click" />
                     <Separator />
                     <MenuItem Header="Export current map as _CSV…" Click="ExportCsv_Click" />
                     <MenuItem Header="Import _map values from CSV…" Click="ImportCsv_Click" />
@@ -85,6 +85,11 @@
                 <MenuItem Header="Map _properties…" InputGestureText="F2" Click="EditMap_Click" />
                 <MenuItem Header="Du_plicate map" Click="DuplicateMap_Click" />
                 <MenuItem Header="De_lete map" Click="DeleteMap_Click" />
+                <Separator />
+                <MenuItem Header="Compare with another _map…" Click="CompareWithMap_Click" />
+                <MenuItem Header="Compare with the comparison _version" Click="CompareWithVersion_Click" />
+                <MenuItem Header="Find c_opies of this map…" Click="FindCopies_Click" />
+                <MenuItem Header="_Write this map to its copies" Click="WriteToCopies_Click" />
                 <Separator />
                 <MenuItem Header="_Checksums…" Click="Checksums_Click" />
                 <MenuItem Header="Correct checksums _now" Click="FixChecksums_Click" />
@@ -112,6 +117,12 @@
                 <Separator />
                 <MenuItem Header="Zoom _in" InputGestureText="Ctrl++" Click="ZoomIn_Click" />
                 <MenuItem Header="Zoom _out" InputGestureText="Ctrl+-" Click="ZoomOut_Click" />
+                <Separator />
+                <MenuItem x:Name="ThemeMenu" Header="_Theme">
+                    <MenuItem Header="_Light" IsCheckable="True" Click="Theme_Click" Tag="Light" />
+                    <MenuItem Header="_Dark" IsCheckable="True" Click="Theme_Click" Tag="Dark" />
+                    <MenuItem Header="Follow _Windows" IsCheckable="True" Click="Theme_Click" Tag="System" />
+                </MenuItem>
             </MenuItem>
             <MenuItem Header="_Selection">
                 <MenuItem Header="_Set value…" Click="SelSet_Click" />
@@ -123,6 +134,11 @@
                 <MenuItem Header="Sm_ooth" InputGestureText="Ctrl+M" Click="SelSmooth_Click" />
                 <MenuItem Header="_Fill with cursor value" Click="SelFill_Click" />
                 <MenuItem Header="Copy from _comparison" InputGestureText="Ctrl+R" Click="SelCopyCmp_Click" />
+                <Separator />
+                <MenuItem Header="Hexdump: copy bytes as hex" InputGestureText="Ctrl+C" Click="HexCopy_Click" />
+                <MenuItem Header="Hexdump: paste hex bytes at cursor" InputGestureText="Ctrl+V" Click="HexPaste_Click" />
+                <MenuItem Header="Hexdump: fill selection…" Click="HexFill_Click" />
+                <MenuItem Header="Hexdump: take selection from comparison" Click="HexFromComparison_Click" />
                 <Separator />
                 <MenuItem Header="Reset whole map to _original" Click="ResetMap_Click" />
                 <MenuItem Header="Select _all" InputGestureText="Ctrl+A" Click="SelAll_Click" />
@@ -154,6 +170,7 @@
                 <Separator />
                 <MenuItem Header="_Batch processing…" Click="Batch_Click" />
                 <MenuItem Header="Checksums: _auto-detect…" Click="Checksums_Click" />
+                <MenuItem Header="Checksum _modules…" Click="ChecksumModules_Click" />
                 <Separator />
                 <MenuItem Header="_Licence…" Click="License_Click" />
             </MenuItem>
@@ -166,27 +183,27 @@
         </Menu>
 
         <!-- Toolbar -->
-        <Border DockPanel.Dock="Top" Background="{StaticResource Chrome}" BorderBrush="{StaticResource Line}" BorderThickness="0,1,0,1" Padding="6,4">
+        <Border DockPanel.Dock="Top" Background="{DynamicResource Chrome}" BorderBrush="{DynamicResource Line}" BorderThickness="0,1,0,1" Padding="6,4">
             <DockPanel LastChildFill="False">
                 <StackPanel Orientation="Horizontal" x:Name="ToolStrip">
                     <Button Style="{StaticResource ToolButton}" Click="NewFromBinary_Click" ToolTip="New project from binary (Ctrl+N)"><TextBlock FontFamily="{StaticResource Icons}" FontSize="16" Text="&#xE8A5;" /></Button>
                     <Button Style="{StaticResource ToolButton}" Click="Open_Click" ToolTip="Open (Ctrl+O)"><TextBlock FontFamily="{StaticResource Icons}" FontSize="16" Text="&#xE838;" /></Button>
                     <Button Style="{StaticResource ToolButton}" Click="Save_Click" ToolTip="Save (Ctrl+S)"><TextBlock FontFamily="{StaticResource Icons}" FontSize="16" Text="&#xE74E;" /></Button>
-                    <Rectangle Width="1" Fill="{StaticResource Line}" Margin="6,4" />
+                    <Rectangle Width="1" Fill="{DynamicResource Line}" Margin="6,4" />
                     <Button x:Name="UndoButton" Style="{StaticResource ToolButton}" Click="Undo_Click" ToolTip="Undo (Ctrl+Z)"><TextBlock FontFamily="{StaticResource Icons}" FontSize="16" Text="&#xE7A7;" /></Button>
                     <Button x:Name="RedoButton" Style="{StaticResource ToolButton}" Click="Redo_Click" ToolTip="Redo (Ctrl+Y)"><TextBlock FontFamily="{StaticResource Icons}" FontSize="16" Text="&#xE7A6;" /></Button>
-                    <Rectangle Width="1" Fill="{StaticResource Line}" Margin="6,4" />
+                    <Rectangle Width="1" Fill="{DynamicResource Line}" Margin="6,4" />
                     <Button Style="{StaticResource ToolButton}" Click="Find_Click" ToolTip="Find in binary (Ctrl+F)"><TextBlock FontFamily="{StaticResource Icons}" FontSize="16" Text="&#xE721;" /></Button>
                     <Button Style="{StaticResource ToolButton}" Click="GoTo_Click" ToolTip="Go to address (Ctrl+G)"><TextBlock FontFamily="{StaticResource Icons}" FontSize="16" Text="&#xE8AD;" /></Button>
                     <Button Style="{StaticResource ToolButton}" Click="NewMap_Click" ToolTip="New map at hex cursor (K)"><TextBlock FontFamily="{StaticResource Icons}" FontSize="16" Text="&#xE710;" /></Button>
                     <Button Style="{StaticResource ToolButton}" Click="FindMaps_Click" ToolTip="Find potential maps"><StackPanel Orientation="Horizontal"><TextBlock FontFamily="{StaticResource Icons}" FontSize="16" Text="&#xE9F5;" /><TextBlock Text="Find maps" Margin="6,0,0,0" /></StackPanel></Button>
-                    <Rectangle Width="1" Fill="{StaticResource Line}" Margin="6,4" />
-                    <TextBlock Text="Version" VerticalAlignment="Center" Margin="4,0,6,0" Foreground="{StaticResource Muted}" />
+                    <Rectangle Width="1" Fill="{DynamicResource Line}" Margin="6,4" />
+                    <TextBlock Text="Version" VerticalAlignment="Center" Margin="4,0,6,0" Foreground="{DynamicResource Muted}" />
                     <ComboBox x:Name="VersionBox" Width="170" DisplayMemberPath="Name" SelectionChanged="VersionBox_SelectionChanged" VerticalContentAlignment="Center" />
-                    <TextBlock Text="vs" VerticalAlignment="Center" Margin="8,0,6,0" Foreground="{StaticResource Muted}" />
+                    <TextBlock Text="vs" VerticalAlignment="Center" Margin="8,0,6,0" Foreground="{DynamicResource Muted}" />
                     <ComboBox x:Name="CompareBox" Width="170" DisplayMemberPath="Name" SelectionChanged="CompareBox_SelectionChanged" VerticalContentAlignment="Center" />
-                    <Rectangle Width="1" Fill="{StaticResource Line}" Margin="10,4" />
-                    <ComboBox x:Name="OpBox" Width="54" SelectedIndex="2" VerticalContentAlignment="Center" ToolTip="Operation on selected cells">
+                    <Rectangle Width="1" Fill="{DynamicResource Line}" Margin="10,4" />
+                    <ComboBox x:Name="OpBox" Padding="6,2,2,2" MinWidth="0" Width="54" SelectedIndex="2" VerticalContentAlignment="Center" ToolTip="Operation on selected cells">
                         <ComboBoxItem Content="=" />
                         <ComboBoxItem Content="+" />
                         <ComboBoxItem Content="%" />
@@ -214,45 +231,45 @@
             </DockPanel>
         </Border>
 
-        <Border DockPanel.Dock="Top" Background="#FAFAFB" BorderBrush="{StaticResource Line}" BorderThickness="0,0,0,1" Padding="6,3">
+        <Border DockPanel.Dock="Top" Background="{DynamicResource Subtle}" BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,1" Padding="6,3">
             <StackPanel Orientation="Horizontal" x:Name="DisplayStrip">
-                <TextBlock Text="Data" VerticalAlignment="Center" Foreground="{StaticResource Muted}" Margin="4,0,6,0" />
-                <ComboBox x:Name="ElemBox" Width="78" SelectedIndex="0" SelectionChanged="DisplayOptions_Changed" ToolTip="Element size in hexdump and 2D graph">
+                <TextBlock Text="Data" VerticalAlignment="Center" Foreground="{DynamicResource Muted}" Margin="4,0,6,0" />
+                <ComboBox x:Name="ElemBox" Padding="6,2,2,2" MinWidth="0" Width="78" SelectedIndex="0" SelectionChanged="DisplayOptions_Changed" ToolTip="Element size in hexdump and 2D graph">
                     <ComboBoxItem Content="8 bit" />
                     <ComboBoxItem Content="16 bit" />
                     <ComboBoxItem Content="32 bit" />
                 </ComboBox>
-                <ComboBox x:Name="EndianBox" Width="70" Margin="4,0,0,0" SelectedIndex="0" SelectionChanged="DisplayOptions_Changed" ToolTip="Byte order">
+                <ComboBox x:Name="EndianBox" Padding="6,2,2,2" MinWidth="0" Width="78" Margin="4,0,0,0" SelectedIndex="0" SelectionChanged="DisplayOptions_Changed" ToolTip="Byte order">
                     <ComboBoxItem Content="HiLo" />
                     <ComboBoxItem Content="LoHi" />
                 </ComboBox>
-                <ComboBox x:Name="RadixBox" Width="64" Margin="4,0,0,0" SelectedIndex="0" SelectionChanged="DisplayOptions_Changed" ToolTip="Number format">
+                <ComboBox x:Name="RadixBox" Padding="6,2,2,2" MinWidth="0" Width="72" Margin="4,0,0,0" SelectedIndex="0" SelectionChanged="DisplayOptions_Changed" ToolTip="Number format">
                     <ComboBoxItem Content="Hex" />
                     <ComboBoxItem Content="Dec" />
                 </ComboBox>
                 <CheckBox x:Name="SignedBox" Content="Signed" VerticalAlignment="Center" Margin="8,0,0,0" Click="DisplayOptions_Changed" />
-                <Rectangle Width="1" Fill="{StaticResource Line}" Margin="10,2" />
-                <TextBlock Text="Width" VerticalAlignment="Center" Foreground="{StaticResource Muted}" Margin="0,0,6,0" />
-                <ComboBox x:Name="WidthBox" Width="60" SelectedIndex="1" SelectionChanged="DisplayOptions_Changed" ToolTip="Bytes per hexdump row">
+                <Rectangle Width="1" Fill="{DynamicResource Line}" Margin="10,2" />
+                <TextBlock Text="Width" VerticalAlignment="Center" Foreground="{DynamicResource Muted}" Margin="0,0,6,0" />
+                <ComboBox x:Name="WidthBox" Padding="6,2,2,2" MinWidth="0" Width="60" SelectedIndex="1" SelectionChanged="DisplayOptions_Changed" ToolTip="Bytes per hexdump row">
                     <ComboBoxItem Content="8" />
                     <ComboBoxItem Content="16" />
                     <ComboBoxItem Content="24" />
                     <ComboBoxItem Content="32" />
                 </ComboBox>
-                <Rectangle Width="1" Fill="{StaticResource Line}" Margin="10,2" />
+                <Rectangle Width="1" Fill="{DynamicResource Line}" Margin="10,2" />
                 <Button Style="{StaticResource ToolButton}" Click="ZoomOut_Click" ToolTip="Smaller font (Ctrl+wheel)"><TextBlock FontFamily="{StaticResource Icons}" Text="&#xE71F;" /></Button>
                 <Button Style="{StaticResource ToolButton}" Click="ZoomIn_Click" ToolTip="Larger font (Ctrl+wheel)"><TextBlock FontFamily="{StaticResource Icons}" Text="&#xE8A3;" /></Button>
-                <Rectangle Width="1" Fill="{StaticResource Line}" Margin="10,2" />
-                <TextBlock Text="Map" VerticalAlignment="Center" Foreground="{StaticResource Muted}" Margin="0,0,6,0" />
+                <Rectangle Width="1" Fill="{DynamicResource Line}" Margin="10,2" />
+                <TextBlock Text="Map" VerticalAlignment="Center" Foreground="{DynamicResource Muted}" Margin="0,0,6,0" />
                 <Button Style="{StaticResource ToolButton}" Click="ViewMode_Click" Tag="0" ToolTip="Text (F6)"><TextBlock Text="Text" /></Button>
                 <Button Style="{StaticResource ToolButton}" Click="ViewMode_Click" Tag="1" ToolTip="2D (F7)"><TextBlock Text="2D" /></Button>
                 <Button Style="{StaticResource ToolButton}" Click="ViewMode_Click" Tag="2" ToolTip="3D (F8)"><TextBlock Text="3D" /></Button>
                 <Button Style="{StaticResource ToolButton}" Click="ViewMode_Click" Tag="4" ToolTip="Text + 3D (F10)"><TextBlock Text="Text+3D" /></Button>
-                <Rectangle Width="1" Fill="{StaticResource Line}" Margin="6,2" />
+                <Rectangle Width="1" Fill="{DynamicResource Line}" Margin="6,2" />
                 <Button Style="{StaticResource ToolButton}" Click="DisplayMode_Click" Tag="0" ToolTip="Show values"><TextBlock Text="Values" /></Button>
                 <Button Style="{StaticResource ToolButton}" Click="DisplayMode_Click" Tag="1" ToolTip="Show difference to comparison"><TextBlock Text="Δ" FontWeight="Bold" /></Button>
                 <Button Style="{StaticResource ToolButton}" Click="DisplayMode_Click" Tag="2" ToolTip="Show difference in percent"><TextBlock Text="Δ%" FontWeight="Bold" /></Button>
-                <Rectangle Width="1" Fill="{StaticResource Line}" Margin="6,2" />
+                <Rectangle Width="1" Fill="{DynamicResource Line}" Margin="6,2" />
                 <Button Style="{StaticResource ToolButton}" Click="SelInterpolate_Click" ToolTip="Interpolate selection (Ctrl+I)"><TextBlock Text="Interpolate" /></Button>
                 <Button Style="{StaticResource ToolButton}" Click="SelSmooth_Click" ToolTip="Smooth selection (Ctrl+M)"><TextBlock Text="Smooth" /></Button>
                 <Button Style="{StaticResource ToolButton}" Click="SelCopyCmp_Click" ToolTip="Copy selection from comparison (Ctrl+R)"><TextBlock Text="From comparison" /></Button>

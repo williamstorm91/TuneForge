@@ -106,7 +106,7 @@ public sealed class ChecksumWindow : Window
             return;
         }
         string list = string.Join("\n", found.Take(20).Select(f =>
-            $"• {f.Block.Algorithm} over {string.Join(", ", f.Block.Ranges.Select(r => $"{r.Start:X}-{r.End - 1:X}"))} → stored at 0x{f.Block.StoreAddress:X}" +
+            $"• {f.Block.AlgorithmName} over {string.Join(", ", f.Block.Ranges.Select(r => $"{r.Start:X}-{r.End - 1:X}"))} → stored at 0x{f.Block.StoreAddress:X}" +
             (f.Block.ComplementAddress is { } c ? $" (+inverse at 0x{c:X})" : "") + (f.Confidence == DetectionConfidence.Medium ? "   [16-bit — verify]" : "")));
         ReplaceOrAdd(found.Select(f => f.Block).ToList(), $"Found {found.Count} checksum(s), each verified against the original:\n\n{list}");
     }
@@ -142,12 +142,12 @@ public sealed class ChecksumWindow : Window
             try
             {
                 var res = ChecksumEngine.Verify(_image, b);
-                _rows.Add(new Row(b, b.Name, b.Algorithm.ToString(), ranges, $"0x{b.StoreAddress:X}", res.Stored.ToString(fmt), res.Calculated.ToString(fmt),
-                    res.IsValid ? "OK" : "Wrong", res.IsValid ? Brushes.ForestGreen : Brushes.Crimson));
+                _rows.Add(new Row(b, b.Name, b.AlgorithmName, ranges, $"0x{b.StoreAddress:X}", res.Stored.ToString(fmt), res.Calculated.ToString(fmt),
+                    res.IsValid ? "OK" : "Wrong", res.IsValid ? Theme.Status(BadgeKind.Good) : Theme.Status(BadgeKind.Bad)));
             }
             catch (Exception ex) when (ex is InvalidOperationException or ArgumentOutOfRangeException or IndexOutOfRangeException)
             {
-                _rows.Add(new Row(b, b.Name, b.Algorithm.ToString(), ranges, $"0x{b.StoreAddress:X}", "", "", "Error", Brushes.DarkOrange));
+                _rows.Add(new Row(b, b.Name, b.AlgorithmName, ranges, $"0x{b.StoreAddress:X}", "", "", "Error", Theme.Status(BadgeKind.Error)));
                 _list.ToolTip = ex.Message;
             }
         }
@@ -206,7 +206,9 @@ public sealed class ChecksumBlockWindow : FormWindow
         _b = b;
         _len = imageLength;
         _name = Field("Name", b.Name);
-        _alg = Choice("Algorithm", b.Algorithm);
+        _alg = Add("Algorithm", new ComboBox { ItemsSource = AlgItems(), DisplayMemberPath = nameof(AlgItem.Label) });
+        _alg.SelectedItem = ((List<AlgItem>)_alg.ItemsSource).FirstOrDefault(i => i.Alg == b.Algorithm && (b.Algorithm != ChecksumAlgorithm.Module || i.Module == b.Module))
+            ?? ((List<AlgItem>)_alg.ItemsSource)[0];
         _ranges = Field("Ranges (start-end; …)", string.Join("; ", b.Ranges.Select(r => $"0x{r.Start:X}-0x{r.End - 1:X}")));
         _store = Field("Stored at", Hex(b.StoreAddress));
         _endian = Choice("Byte order", b.Endianness);
@@ -231,7 +233,8 @@ public sealed class ChecksumBlockWindow : FormWindow
         }
         if (ranges.Count == 0) return "Enter at least one range.";
         int storeSize = _size.SelectedIndex switch { 1 => 1, 2 => 2, 3 => 4, _ => 0 };
-        int effSize = storeSize > 0 ? storeSize : ChecksumMathSize((ChecksumAlgorithm)_alg.SelectedItem);
+        var alg = (AlgItem)_alg.SelectedItem;
+        int effSize = storeSize > 0 ? storeSize : new ChecksumBlock { Algorithm = alg.Alg, Module = alg.Module }.ResultSize;
         if (!TryParseInt(_store.Text, out int store) || store < 0 || store + effSize > _len) return "Stored address is outside the binary.";
         if (!TryParseInt(_init.Text, out int init)) return "Initial value is not a number.";
         int? compAddr = null;
@@ -243,7 +246,8 @@ public sealed class ChecksumBlockWindow : FormWindow
         _b.StoreSize = storeSize;
         _b.ComplementAddress = compAddr;
         _b.Name = _name.Text.Trim();
-        _b.Algorithm = (ChecksumAlgorithm)_alg.SelectedItem;
+        _b.Algorithm = alg.Alg;
+        _b.Module = alg.Module;
         _b.Ranges = ranges;
         _b.StoreAddress = store;
         _b.Endianness = (Endianness)_endian.SelectedItem;
@@ -252,5 +256,12 @@ public sealed class ChecksumBlockWindow : FormWindow
         return null;
     }
 
-    private static int ChecksumMathSize(ChecksumAlgorithm a) => new ChecksumBlock { Algorithm = a }.ResultSize;
+    public sealed record AlgItem(string Label, ChecksumAlgorithm Alg, string? Module);
+
+    /// <summary>Built-in algorithms followed by every installed checksum module.</summary>
+    private static List<AlgItem> AlgItems() =>
+        [
+            .. Enum.GetValues<ChecksumAlgorithm>().Where(a => a != ChecksumAlgorithm.Module).Select(a => new AlgItem(a.ToString(), a, null)),
+            .. ChecksumModules.All.Select(e => new AlgItem($"Module: {e.Module.Name}", ChecksumAlgorithm.Module, e.Module.Name)),
+        ];
 }

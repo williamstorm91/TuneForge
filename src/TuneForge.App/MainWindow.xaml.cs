@@ -1,4 +1,4 @@
-﻿using System.Collections.ObjectModel;
+using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Globalization;
 using System.IO;
@@ -59,17 +59,23 @@ public partial class MainWindow : Window
     private bool _dirty;
     private bool _loading;
     private readonly Dictionary<ProjectVersion, EditHistory> _histories = [];
+    private UndoClock _clock = new();
+    private DefinitionHistory? _defs;
     private readonly ObservableCollection<MapRow> _mapRows = [];
     private readonly Dictionary<Guid, TabItem> _openMaps = [];
     private TuneLibrary? _library;
     private List<PaletteItem> _paletteAll = [];
 
     private const string ProjectFilter = "TuneForge project (*.tfp)|*.tfp";
-    private const string BinaryFilter = "ECU binaries (*.bin;*.ori;*.mod;*.hex)|*.bin;*.ori;*.mod;*.hex|All files (*.*)|*.*";
+    private const string BinaryFilter = "ECU files (*.bin;*.ori;*.mod;*.hex;*.s19;*.srec;*.mot)|*.bin;*.ori;*.mod;*.hex;*.ihex;*.s19;*.s28;*.s37;*.srec;*.mot|All files (*.*)|*.*";
+    private const string ExportFilter = "Binary (*.bin)|*.bin|Intel HEX (*.hex)|*.hex|Motorola S-record (*.s19)|*.s19;*.srec;*.mot";
 
     public MainWindow()
     {
+        Theme.Apply(_settings.Theme);
+        Core.Checksums.ChecksumModules.Load(Dialogs.ChecksumModulesWindow.Folder);
         InitializeComponent();
+        foreach (MenuItem item in ThemeMenu.Items) item.IsChecked = (string)item.Tag == Theme.Current.ToString();
         var view = (ListCollectionView)CollectionViewSource.GetDefaultView(_mapRows);
         view.GroupDescriptions.Add(new PropertyGroupDescription(nameof(MapRow.Folder)));
         view.SortDescriptions.Add(new SortDescription(nameof(MapRow.Folder), ListSortDirection.Ascending));
@@ -88,6 +94,7 @@ public partial class MainWindow : Window
         Hex.KeyDown += (_, e) =>
         {
             if (e.Key == Key.K && Keyboard.Modifiers == ModifierKeys.None) { NewMap_Click(this, new RoutedEventArgs()); e.Handled = true; }
+            else HexKeyDown(e);
         };
         Graph.RangeSelected += (s, end) =>
         {
@@ -162,15 +169,54 @@ public partial class MainWindow : Window
         UpdateUndoUi();
     }
 
+    /// <summary>True when the next Undo reverts a map-definition change rather than a binary edit.</summary>
+    private bool UndoTargetsDefinitions =>
+        _defs?.UndoSeq is long d && (History?.UndoSeq is not long b || d > b);
+
+    private bool RedoTargetsDefinitions =>
+        _defs?.RedoSeq is long d && (History?.RedoSeq is not long b || d < b);
+
     private void UpdateUndoUi()
     {
         var h = History;
-        UndoButton.IsEnabled = UndoMenu.IsEnabled = h?.CanUndo == true;
-        RedoButton.IsEnabled = RedoMenu.IsEnabled = h?.CanRedo == true;
-        UndoMenu.Header = h?.UndoName is { } u ? $"_Undo {u}" : "_Undo";
-        RedoMenu.Header = h?.RedoName is { } r ? $"_Redo {r}" : "_Redo";
-        UndoButton.ToolTip = h?.UndoName is { } u2 ? $"Undo {u2} (Ctrl+Z)" : "Undo (Ctrl+Z)";
-        RedoButton.ToolTip = h?.RedoName is { } r2 ? $"Redo {r2} (Ctrl+Y)" : "Redo (Ctrl+Y)";
+        string? u = UndoTargetsDefinitions ? _defs!.UndoName : h?.UndoName;
+        string? r = RedoTargetsDefinitions ? _defs!.RedoName : h?.RedoName;
+        UndoButton.IsEnabled = UndoMenu.IsEnabled = u != null;
+        RedoButton.IsEnabled = RedoMenu.IsEnabled = r != null;
+        UndoMenu.Header = u != null ? $"_Undo {u}" : "_Undo";
+        RedoMenu.Header = r != null ? $"_Redo {r}" : "_Redo";
+        UndoButton.ToolTip = u != null ? $"Undo {u} (Ctrl+Z)" : "Undo (Ctrl+Z)";
+        RedoButton.ToolTip = r != null ? $"Redo {r} (Ctrl+Y)" : "Redo (Ctrl+Y)";
+    }
+
+    /// <summary>Runs a change to the map definitions as one undoable step.</summary>
+    private bool RecordDefinitions(string name, Action change)
+    {
+        if (_defs == null) { change(); return true; }
+        return _defs.Record(name, change);
+    }
+
+    /// <summary>Brings the map list, open tabs and views in line with <see cref="Project.Maps"/> after undo/redo.</summary>
+    private void OnDefinitionsRestored()
+    {
+        if (_project == null) return;
+        var ids = _project.Maps.Select(m => m.Id).ToHashSet();
+        foreach (var (id, tab) in _openMaps.ToList())
+            if (!ids.Contains(id)) CloseMapTab(tab);
+        RebuildMapRows();
+        CollectionViewSource.GetDefaultView(_mapRows).Refresh();
+        foreach (var m in _project.Maps)
+        {
+            RefreshMapTabHeader(m);
+            if (_openMaps.TryGetValue(m.Id, out var tab) && tab.Content is MapDocument d) LoadDoc(d);
+        }
+        _dirty = true;
+        Hex.InvalidateVisual();
+        Graph.InvalidateVisual();
+        RefreshChanges();
+        RefreshBookmarks();
+        UpdateTitle();
+        UpdateUndoUi();
     }
 
     private bool ConfirmDiscard()
@@ -195,6 +241,15 @@ public partial class MainWindow : Window
         _openMaps.Clear();
         _histories.Clear();
         _project = p;
+        _clock = new UndoClock();
+        _clock.StepRecorded += src =>
+        {
+            // a new step in one history invalidates redo in the other, so Redo never jumps over it
+            if (src == _defs) foreach (var h in _histories.Values) h.ClearRedo();
+            else _defs?.ClearRedo();
+        };
+        _defs = new DefinitionHistory(p, _clock);
+        _defs.Changed += UpdateUndoUi;
         _path = path;
         _dirty = false;
         _loading = true;
@@ -222,7 +277,7 @@ public partial class MainWindow : Window
         if (_project == null || Current == null) return;
         if (!CurrentIsOriginal && !_histories.ContainsKey(Current))
         {
-            var h = new EditHistory(Current.Image);
+            var h = new EditHistory(Current.Image, clock: _clock);
             h.Changed += UpdateUndoUi;
             _histories[Current] = h;
         }
@@ -325,7 +380,10 @@ public partial class MainWindow : Window
     {
         if (Current == null) return;
         var acc = new MapAccessor(Current.Image, doc.Map);
-        var orig = Comparison != null && Comparison != Current ? new MapAccessor(Comparison.Image, doc.Map) : null;
+        if (doc.CompareWith != null && (_project?.Maps.Contains(doc.CompareWith) != true || doc.CompareWith.Columns != doc.Map.Columns
+            || doc.CompareWith.Rows != doc.Map.Rows)) doc.CompareWith = null; // deleted or resized meanwhile
+        var orig = doc.CompareWith != null ? new MapAccessor(Current.Image, doc.CompareWith)
+            : Comparison != null && Comparison != Current ? new MapAccessor(Comparison.Image, doc.Map) : null;
         doc.Load(acc, orig, CurrentIsOriginal);
     }
 
@@ -391,26 +449,25 @@ public partial class MainWindow : Window
 
     private void UpdateChecksumBadge()
     {
-        if (_project == null || Current == null) { SetBadge("No project", "#F3F4F6", "#6B7280"); return; }
-        if (_project.Checksums.Count == 0) { SetBadge("No checksums defined", "#FEF3C7", "#92400E"); return; }
+        if (_project == null || Current == null) { SetBadge("No project", BadgeKind.Neutral); return; }
+        if (_project.Checksums.Count == 0) { SetBadge("No checksums defined", BadgeKind.Warning); return; }
         try
         {
             var res = ChecksumEngine.VerifyAll(Current.Image, _project.Checksums);
             int bad = res.Count(r => !r.IsValid);
-            if (bad == 0) SetBadge($"✓ Checksums OK ({res.Count})", "#DCFCE7", "#166534");
-            else SetBadge($"✗ {bad}/{res.Count} checksums wrong", "#FEE2E2", "#991B1B");
+            if (bad == 0) SetBadge($"✓ Checksums OK ({res.Count})", BadgeKind.Good);
+            else SetBadge($"✗ {bad}/{res.Count} checksums wrong", BadgeKind.Bad);
         }
         catch (Exception ex) when (ex is InvalidOperationException or ArgumentOutOfRangeException)
         {
-            SetBadge("Checksum setup error", "#FFEDD5", "#9A3412");
+            SetBadge("Checksum setup error", BadgeKind.Error);
         }
     }
 
-    private void SetBadge(string text, string bg, string fg)
+    private void SetBadge(string text, BadgeKind kind)
     {
         ChecksumBadge.Text = text;
-        ChecksumPill.Background = (Brush)new BrushConverter().ConvertFromString(bg)!;
-        ChecksumBadge.Foreground = (Brush)new BrushConverter().ConvertFromString(fg)!;
+        (ChecksumPill.Background, ChecksumBadge.Foreground) = Theme.Badge(kind);
     }
 
 
@@ -447,12 +504,22 @@ public partial class MainWindow : Window
 
     private void Undo_Click(object sender, RoutedEventArgs e)
     {
-        if (History is { } h && h.Undo()) { OnEdited(); StatusText.Text = "Undone."; }
+        if (UndoTargetsDefinitions)
+        {
+            string name = _defs!.UndoName!;
+            if (_defs.Undo()) { OnDefinitionsRestored(); StatusText.Text = $"Undone: {name}."; }
+        }
+        else if (History is { } h && h.Undo()) { OnEdited(); StatusText.Text = "Undone."; }
     }
 
     private void Redo_Click(object sender, RoutedEventArgs e)
     {
-        if (History is { } h && h.Redo()) { OnEdited(); StatusText.Text = "Redone."; }
+        if (RedoTargetsDefinitions)
+        {
+            string name = _defs!.RedoName!;
+            if (_defs.Redo()) { OnDefinitionsRestored(); StatusText.Text = $"Redone: {name}."; }
+        }
+        else if (History is { } h && h.Redo()) { OnEdited(); StatusText.Text = "Redone."; }
     }
 
     // ---------------- file menu ----------------
@@ -473,11 +540,17 @@ public partial class MainWindow : Window
                 LoadProject(ProjectFile.Load(file), file);
                 return;
             }
-            var data = File.ReadAllBytes(file);
-            if (data.Length == 0) throw new InvalidDataException("The file is empty.");
-            LoadProject(Project.FromBinary(data, Path.GetFileNameWithoutExtension(file), Path.GetFileName(file)), null);
+            var fw = FirmwareFile.Load(file);
+            if (fw.Data.Length == 0) throw new InvalidDataException("The file is empty.");
+            var project = Project.FromBinary(fw.Data, Path.GetFileNameWithoutExtension(file), Path.GetFileName(file));
+            project.BaseAddress = fw.BaseAddress;
+            project.SourceFormat = fw.Format;
+            LoadProject(project, null);
             _dirty = true;
             UpdateTitle();
+            if (fw.Format != FirmwareFormat.Raw)
+                StatusText.Text += $"  {(fw.Format == FirmwareFormat.IntelHex ? "Intel HEX" : "S-record")} from 0x{fw.BaseAddress:X}" +
+                                   (fw.GapBytes > 0 ? $", {fw.GapBytes:N0} gap bytes filled with FF." : ".");
             StatusText.Text += "  Tip: Maps › Find potential maps, or Library › Find matches.";
         }
         catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or System.Text.Json.JsonException)
@@ -578,9 +651,17 @@ public partial class MainWindow : Window
                      MessageBox.Show(this, "No checksums are defined for this project. The exported file may be rejected by the ECU.\n\nExport anyway?",
                          "Export", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes) return;
         }
-        var dlg = new SaveFileDialog { Filter = BinaryFilter, FileName = SafeName($"{_project.Name}_{Current.Name}") + ".bin" };
+        int filter = _project.SourceFormat switch { FirmwareFormat.IntelHex => 2, FirmwareFormat.SRecord => 3, _ => 1 };
+        string ext = filter switch { 2 => ".hex", 3 => ".s19", _ => ".bin" };
+        var dlg = new SaveFileDialog { Filter = ExportFilter, FilterIndex = filter, FileName = SafeName($"{_project.Name}_{Current.Name}") + ext };
         if (dlg.ShowDialog(this) != true) return;
-        File.WriteAllBytes(dlg.FileName, Current.Image.ToArray());
+        var format = dlg.FilterIndex switch { 2 => FirmwareFormat.IntelHex, 3 => FirmwareFormat.SRecord, _ => FirmwareFile.FormatForExtension(dlg.FileName) };
+        try { FirmwareFile.Save(dlg.FileName, Current.Image.Span, _project.BaseAddress, format); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            MessageBox.Show(this, $"Could not export: {ex.Message}", "Export", MessageBoxButton.OK, MessageBoxImage.Error);
+            return;
+        }
         StatusText.Text = $"Exported {Path.GetFileName(dlg.FileName)} (SHA-256 {Current.Image.Sha256()[..16]}…).";
     }
 
@@ -589,7 +670,13 @@ public partial class MainWindow : Window
         if (_project == null) return;
         var dlg = new OpenFileDialog { Filter = BinaryFilter, Title = "Import a modified file as a new version" };
         if (dlg.ShowDialog(this) != true) return;
-        var data = File.ReadAllBytes(dlg.FileName);
+        byte[] data;
+        try { data = FirmwareFile.Load(dlg.FileName).Data; }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException)
+        {
+            MessageBox.Show(this, $"Could not read {Path.GetFileName(dlg.FileName)}:\n{ex.Message}", "Import", MessageBoxButton.OK, MessageBoxImage.Error);
+            return;
+        }
         if (data.Length != _project.Original.Image.Length &&
             MessageBox.Show(this, $"This file is {data.Length:N0} bytes, the original is {_project.Original.Image.Length:N0}. Import anyway?", "Import", MessageBoxButton.YesNo) != MessageBoxResult.Yes)
             return;
@@ -683,7 +770,7 @@ public partial class MainWindow : Window
         var map = new MapDefinition { Name = $"Map {_project.Maps.Count + 1}", Address = start, Folder = "My maps" };
         if (end - start > 2) { map.Columns = Math.Min(16, (end - start) / 2); map.Rows = Math.Max(1, (end - start) / 2 / map.Columns); }
         if (new MapPropertiesWindow(map, Current.Image.Length, "New map") { Owner = this }.ShowDialog() != true) return;
-        _project.Maps.Add(map);
+        RecordDefinitions($"New map {map.Name}", () => _project.Maps.Add(map));
         _mapRows.Add(new MapRow(map));
         _dirty = true;
         Hex.InvalidateVisual();
@@ -699,7 +786,9 @@ public partial class MainWindow : Window
     private void EditMap(MapDefinition map)
     {
         if (Current == null) return;
+        var before = _defs?.Capture();
         if (new MapPropertiesWindow(map, Current.Image.Length) { Owner = this }.ShowDialog() != true) return;
+        if (before != null) _defs!.Commit($"Edit {map.Name}", before);
         _dirty = true;
         _mapRows.FirstOrDefault(r => r.Map == map)?.RefreshAll();
         CollectionViewSource.GetDefaultView(_mapRows).Refresh();
@@ -715,7 +804,7 @@ public partial class MainWindow : Window
         if (SelectedMap is not { } src || _project == null) return;
         var copy = src.Clone();
         copy.Name += " (copy)";
-        _project.Maps.Add(copy);
+        RecordDefinitions($"Duplicate {src.Name}", () => _project.Maps.Add(copy));
         _mapRows.Add(new MapRow(copy));
         _dirty = true;
         OpenMap(copy);
@@ -730,7 +819,7 @@ public partial class MainWindow : Window
     {
         if (_project == null) return;
         if (MessageBox.Show(this, $"Delete the definition of '{map.Name}'? The data in the binary is not changed.", "Delete map", MessageBoxButton.YesNo) != MessageBoxResult.Yes) return;
-        _project.Maps.Remove(map);
+        RecordDefinitions($"Delete {map.Name}", () => _project.Maps.Remove(map));
         if (_mapRows.FirstOrDefault(r => r.Map == map) is { } row) _mapRows.Remove(row);
         if (_openMaps.TryGetValue(map.Id, out var tab)) CloseMapTab(tab);
         _dirty = true;
@@ -755,12 +844,15 @@ public partial class MainWindow : Window
         try { found = MapFinder.Find(_project.Original.Image, known: _project.Maps); }
         finally { Mouse.OverrideCursor = null; }
         if (found.Count == 0) { MessageBox.Show(this, "No new potential maps were found.", "Find maps"); return; }
-        foreach (var f in found)
+        RecordDefinitions($"Find maps ({found.Count})", () =>
         {
-            f.Map.Description = $"{f.Map.Description} Confidence {f.Confidence} %.";
-            _project.Maps.Add(f.Map);
-            _mapRows.Add(new MapRow(f.Map));
-        }
+            foreach (var f in found)
+            {
+                f.Map.Description = $"{f.Map.Description} Confidence {f.Confidence} %.";
+                _project.Maps.Add(f.Map);
+            }
+        });
+        foreach (var f in found) _mapRows.Add(new MapRow(f.Map));
         _dirty = true;
         UpdateMapRowState();
         Hex.InvalidateVisual();
@@ -782,7 +874,7 @@ public partial class MainWindow : Window
         var dlg = new OpenFileDialog { Filter = "ASAP2 description (*.a2l)|*.a2l" };
         if (_project == null || dlg.ShowDialog(this) != true) return;
         int len = _project.Original.Image.Length;
-        RunImport(() => A2lImporter.Load(dlg.FileName, new A2lImporter.Options { ImageLength = len }), Path.GetFileName(dlg.FileName));
+        RunImport(() => A2lImporter.Load(dlg.FileName, new A2lImporter.Options { ImageLength = len, Image = _project.Original.Image, AddressOffset = _project.BaseAddress != 0 ? _project.BaseAddress : null }), Path.GetFileName(dlg.FileName));
     }
 
     private void RunImport(Func<ImportResult> import, string name)
@@ -796,7 +888,7 @@ public partial class MainWindow : Window
             int outside = result.Maps.Count - inside.Count;
             var existing = _project.Maps.Select(m => (m.Address, m.Name)).ToHashSet();
             var added = inside.Where(m => !existing.Contains((m.Address, m.Name))).ToList();
-            _project.Maps.AddRange(added);
+            RecordDefinitions($"Import {name}", () => _project.Maps.AddRange(added));
             foreach (var m in added) _mapRows.Add(new MapRow(m));
             _dirty = true;
             UpdateMapRowState();
@@ -1065,6 +1157,11 @@ public partial class MainWindow : Window
                 new("Export current version as .bin", "", "", () => ExportBin_Click(this, new())),
                 new("Undo", "Ctrl+Z", "", () => Undo_Click(this, new())),
                 new("Redo", "Ctrl+Y", "", () => Redo_Click(this, new())),
+                new("Compare with another map", "Maps", "", () => CompareWithMap_Click(this, new())),
+                new("Find copies of this map", "Maps", "", () => FindCopies_Click(this, new())),
+                new("Write this map to its copies", "Maps", "", () => WriteToCopies_Click(this, new())),
+                new("Theme: light", "View", "", () => SetTheme(ThemeChoice.Light)),
+                new("Theme: dark", "View", "", () => SetTheme(ThemeChoice.Dark)),
                 new("Find in binary", "Ctrl+F", "", () => Find_Click(this, new())),
                 new("Go to address", "Ctrl+G", "", () => GoTo_Click(this, new())),
                 new("New map at hex cursor", "K", "", () => NewMap_Click(this, new())),

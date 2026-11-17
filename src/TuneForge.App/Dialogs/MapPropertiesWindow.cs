@@ -9,7 +9,7 @@ public sealed class MapPropertiesWindow : FormWindow
 {
     private readonly MapDefinition _map;
     private readonly int _imageLength;
-    private readonly TextBox _name, _folder, _desc, _unit, _addr, _cols, _rows, _factor, _offset, _min, _max;
+    private readonly TextBox _name, _folder, _desc, _unit, _addr, _cols, _rows, _factor, _offset, _min, _max, _formula;
     private readonly ComboBox _type, _endian;
     private readonly CheckBox _colMajor;
     private readonly AxisFields _x, _y;
@@ -30,8 +30,10 @@ public sealed class MapPropertiesWindow : FormWindow
         _type = Choice("Data type", map.CellType);
         _endian = Choice("Byte order", map.Endianness);
         _colMajor = Check("Column-major order", map.ColumnMajor);
-        _factor = Field("Factor", Num(map.Scaling.Factor));
+        _factor = Field(map.Scaling.IsLinear ? "Factor" : $"Factor ({map.Scaling.Describe()}: unchanged keeps it)", Num(map.Scaling.Factor));
         _offset = Field("Offset", Num(map.Scaling.Offset));
+        _formula = Field("Formula (optional)", map.Scaling.Formula ?? "");
+        _formula.ToolTip = "physical = f(X), e.g. X*0.75-40 or sqrt(X)*2. Overrides factor and offset.";
         _unit = Field("Unit", map.Unit);
         _min = Field("Minimum (optional)", map.Min is { } mn ? Num(mn) : "");
         _max = Field("Maximum (optional)", map.Max is { } mx ? Num(mx) : "");
@@ -48,7 +50,7 @@ public sealed class MapPropertiesWindow : FormWindow
             Choice("Source", a.Source),
             Field("Address", Hex(a.Address)),
             Choice("Data type", a.CellType),
-            Field("Factor", Num(a.Scaling.Factor)),
+            Field(a.Scaling.IsLinear ? "Factor" : $"Factor ({a.Scaling.Describe()}: unchanged keeps it)", Num(a.Scaling.Factor)),
             Field("Offset", Num(a.Scaling.Offset)),
             Field("Unit", a.Unit),
             Field("Fixed values (a; b; c)", string.Join("; ", a.FixedValues.Select(Num))));
@@ -62,6 +64,7 @@ public sealed class MapPropertiesWindow : FormWindow
         if (!int.TryParse(_rows.Text, out int rows) || rows < 1 || rows > 4096) return "Rows must be 1–4096.";
         if (!TryParseDouble(_factor.Text, out double f) || f == 0) return "Factor must be a non-zero number.";
         if (!TryParseDouble(_offset.Text, out _)) return "Offset must be a number.";
+        if (_formula.Text.Trim() is { Length: > 0 } fx && !Formula.TryValidate(fx, out string? ferr)) return $"Formula: {ferr}";
         var type = (CellType)_type.SelectedItem;
         if ((long)addr + (long)cols * rows * type.Size() > _imageLength)
             return $"The map would run past the end of the binary (0x{_imageLength:X} bytes).";
@@ -86,14 +89,25 @@ public sealed class MapPropertiesWindow : FormWindow
         _map.CellType = type;
         _map.Endianness = (Endianness)_endian.SelectedItem;
         _map.ColumnMajor = _colMajor.IsChecked == true;
-        TryParseDouble(_factor.Text, out double f);
-        TryParseDouble(_offset.Text, out double o);
-        _map.Scaling = new Scaling(f, o);
+        string formula = _formula.Text.Trim();
+        if (formula.Length > 0)
+            _map.Scaling = formula == _map.Scaling.Formula ? _map.Scaling : Scaling.Identity with { Formula = formula, Labels = _map.Scaling.Labels };
+        else
+            _map.Scaling = KeepOrLinear(_map.Scaling.Formula != null ? Scaling.Identity : _map.Scaling, _factor.Text, _offset.Text);
         _map.Unit = _unit.Text.Trim();
         _map.Min = TryParseDouble(_min.Text, out double mn) ? mn : null;
         _map.Max = TryParseDouble(_max.Text, out double mx) ? mx : null;
         ApplyAxis(_x, _map.XAxis);
         ApplyAxis(_y, _map.YAxis);
+    }
+
+    /// <summary>A table or rational scaling (from A2L) is kept unless the user typed a new factor or offset.</summary>
+    private static Scaling KeepOrLinear(Scaling old, string factorText, string offsetText)
+    {
+        TryParseDouble(factorText, out double f);
+        TryParseDouble(offsetText, out double o);
+        if (!old.IsLinear && factorText.Trim() == Num(old.Factor) && offsetText.Trim() == Num(old.Offset)) return old;
+        return new Scaling(f, o) { Labels = old.Labels };
     }
 
     private void ApplyAxis(AxisFields f, AxisDefinition a)
@@ -103,9 +117,7 @@ public sealed class MapPropertiesWindow : FormWindow
         a.Address = TryParseInt(f.Address.Text, out int addr) ? addr : 0;
         a.CellType = (CellType)f.Type.SelectedItem;
         a.Endianness = _map.Endianness;
-        TryParseDouble(f.Factor.Text, out double fa);
-        TryParseDouble(f.Offset.Text, out double fo);
-        a.Scaling = new Scaling(fa, fo);
+        a.Scaling = KeepOrLinear(a.Scaling, f.Factor.Text, f.Offset.Text);
         a.Unit = f.Unit.Text.Trim();
         a.FixedValues = f.Fixed.Text.Split([';', ' '], StringSplitOptions.RemoveEmptyEntries)
             .Select(s => TryParseDouble(s, out double d) ? d : double.NaN).Where(double.IsFinite).ToList();
