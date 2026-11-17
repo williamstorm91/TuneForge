@@ -329,6 +329,8 @@ public partial class MainWindow : Window
 
     private bool MapFilter(MapRow r)
     {
+        // "only changed" is a view over the same delta the list already shows, so both agree by construction
+        if (ChangedOnly?.IsChecked == true && r.Delta.Length == 0) return false;
         string f = SearchBox?.Text.Trim() ?? "";
         if (f.Length == 0) return true;
         string hex = f.StartsWith("0x", StringComparison.OrdinalIgnoreCase) ? f[2..] : f;
@@ -353,6 +355,9 @@ public partial class MainWindow : Window
     }
 
     private void SearchBox_TextChanged(object sender, TextChangedEventArgs e) => CollectionViewSource.GetDefaultView(_mapRows).Refresh();
+
+    private void ChangedOnly_Click(object sender, RoutedEventArgs e) =>
+        CollectionViewSource.GetDefaultView(_mapRows).Refresh();
 
     private void MapList_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {

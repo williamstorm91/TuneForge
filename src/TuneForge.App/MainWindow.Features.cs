@@ -30,6 +30,7 @@ public partial class MainWindow
             return;
         }
         if (Keyboard.Modifiers == ModifierKeys.None && key == Key.F2 && SelectedMap is { } m) { EditMap(m); e.Handled = true; return; }
+        if (Keyboard.Modifiers == ModifierKeys.None && key == Key.F3) { SelAgain_Click(this, new RoutedEventArgs()); e.Handled = true; return; }
         if (key == Key.F4 && Keyboard.Modifiers is ModifierKeys.None or ModifierKeys.Shift && _project != null)
         {
             JumpBookmark(Keyboard.Modifiers == ModifierKeys.None);
@@ -162,6 +163,9 @@ public partial class MainWindow
         return d;
     }
 
+    private CellOperation? _lastOp;
+    private double _lastOpValue;
+
     private void AskAndApply(CellOperation op, string title, string label, string def)
     {
         if (EditableDoc() is not { } d) return;
@@ -169,7 +173,20 @@ public partial class MainWindow
         if (s == null) return;
         if (!FormWindow.TryParseDouble(s, out double v)) { StatusText.Text = $"'{s}' is not a number."; return; }
         d.Table.ApplyOperation(op, v);
+        _lastOp = op;
+        _lastOpValue = v;
         d.Table.Focus();
+        StatusText.Text = $"{op} {Controls.Text.Number(v)} applied. F3 repeats it.";
+    }
+
+    /// <summary>Repeats the last cell operation on the current selection "as many times as you can press F3".</summary>
+    private void SelAgain_Click(object sender, RoutedEventArgs e)
+    {
+        if (_lastOp is not { } op) { StatusText.Text = "Nothing to repeat yet: set, add, change by percent or multiply first."; return; }
+        if (EditableDoc() is not { } d) return;
+        d.Table.ApplyOperation(op, _lastOpValue);
+        d.Table.Focus();
+        StatusText.Text = $"Repeated {op} {Controls.Text.Number(_lastOpValue)}.";
     }
 
     private void SelSet_Click(object sender, RoutedEventArgs e) =>

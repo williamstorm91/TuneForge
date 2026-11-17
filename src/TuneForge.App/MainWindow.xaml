@@ -140,6 +140,7 @@
                 <MenuItem Header="_Multiply…" Click="SelMultiply_Click" />
                 <Separator />
                 <MenuItem Header="_Interpolate" InputGestureText="Ctrl+I" Click="SelInterpolate_Click" />
+                <MenuItem Header="_Again — repeat the last change" InputGestureText="F3" Click="SelAgain_Click" />
                 <MenuItem Header="Sm_ooth" InputGestureText="Ctrl+M" Click="SelSmooth_Click" />
                 <MenuItem Header="_Fill with cursor value" Click="SelFill_Click" />
                 <MenuItem Header="Copy from _comparison" InputGestureText="Ctrl+R" Click="SelCopyCmp_Click" />
@@ -316,7 +317,8 @@
             <TabControl x:Name="Sidebar" Grid.Column="0" Background="{DynamicResource Chrome}" BorderThickness="0" Padding="0">
                 <TabItem Header="Maps">
                     <DockPanel>
-                        <TextBox x:Name="SearchBox" DockPanel.Dock="Top" Margin="8" Padding="4,3" TextChanged="SearchBox_TextChanged" ToolTip="Filter by name, folder, description or address" />
+                        <TextBox x:Name="SearchBox" DockPanel.Dock="Top" Margin="8,8,8,4" Padding="4,3" TextChanged="SearchBox_TextChanged" ToolTip="Filter by name, folder, description or address" />
+                        <CheckBox x:Name="ChangedOnly" DockPanel.Dock="Top" Margin="10,0,8,6" Content="Only maps that differ from the comparison" Click="ChangedOnly_Click" ToolTip="Show only maps whose cells changed against the comparison version or the original" />
                         <ListView x:Name="MapList" BorderThickness="0" MouseDoubleClick="MapList_MouseDoubleClick" SelectionChanged="MapList_SelectionChanged" KeyDown="MapList_KeyDown">
                             <ListView.GroupStyle>
                                 <GroupStyle>
