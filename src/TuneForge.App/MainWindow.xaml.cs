@@ -1393,6 +1393,22 @@ public partial class MainWindow : Window
     /// Translates map names, descriptions, folders and units with a glossary file. The built-in glossary covers Bosch's
     /// German vocabulary and its written units; the file is CSV so a tuner can extend it and keep it.
     /// </summary>
+    /// <summary>
+    /// Opens the customer book. With a project open, a customer can be chosen for it, which sets the project's customer
+    /// name - the project stores the name only, so it stays readable when the book is not there.
+    /// </summary>
+    private void Customers_Click(object sender, RoutedEventArgs e)
+    {
+        var window = new Dialogs.CustomerWindow(_project?.Info.Customer) { Owner = this };
+        window.ShowDialog();
+        if (_project == null || window.ChosenCustomer == null) return;
+        RecordDefinitions("Set customer", () => _project.Info.Customer = window.ChosenCustomer);
+        FillInfoForm();
+        _dirty = true;
+        UpdateTitle();
+        StatusText.Text = $"Customer set to \"{window.ChosenCustomer}\".";
+    }
+
     private void Translate_Click(object sender, RoutedEventArgs e)
     {
         if (_project == null || _project.Maps.Count == 0) return;

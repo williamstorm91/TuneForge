@@ -185,6 +185,7 @@
                 <MenuItem Header="Library: _manage…" Click="LibManage_Click" />
                 <MenuItem Header="Library: choose _folder…" Click="LibFolder_Click" />
                 <Separator />
+                <MenuItem Header="_Customers…" Click="Customers_Click" ToolTip="The customer book: contact details for the files you tune" />
                 <MenuItem Header="_Batch processing…" Click="Batch_Click" />
                 <MenuItem Header="Run _script (.tfs)…" Click="RunScript_Click" ToolTip="Apply a batch script to this version's maps" />
                 <MenuItem Header="Scan a _folder of binaries…" Click="ScanFolder_Click" ToolTip="Identify every ECU read in a folder and export a CSV" />

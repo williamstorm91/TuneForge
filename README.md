@@ -169,6 +169,9 @@ dotnet run --project tools/TuneForge.LicenseTool -- issue --key ../licensing-key
 - **`tf-inspect`** (the verification CLI in `tools/`) gained `dam`, `layout`, `kp` and `csv`: both check a description against a ROM,
   and `dam` scores big- and little-endian reading by how many values land inside the limits the file states.
 
+- **Customer book.** Miscellaneous › Customers: names, contact details, vehicle and notes, with search; "Use for this
+  project" sets the project's customer. Stored as a small JSON file beside the settings, and a project keeps only the
+  customer's name, so it stays readable if the book is missing.
 - **Translate map texts.** Edit › Translate map texts applies a CSV glossary to names, descriptions, folders and units —
   the built-in one covers Bosch's German vocabulary and its written units (`Grad KW` → `°CA`, `Upm` → `rpm`). Whole words
   only and longest phrase first, so German compounds are not corrupted; one undo step. On the reference DAMOS pack it
