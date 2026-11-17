@@ -25,6 +25,7 @@ switch (command)
     case "checksums": return Checksums(path, includeModules: !flags.Contains("--no-modules"));
     case "a2l": return A2l(path, rest.FirstOrDefault(), limit);
     case "maps": return FindMaps(path, limit, ValueOf("--a2l"));
+    case "layout": return LayoutCommand(path, rest.FirstOrDefault(), ValueOf("--write"));
     default: Usage(); return 2;
 }
 
@@ -39,6 +40,8 @@ void Usage()
           checksums <file> [--no-modules] find checksum blocks and verify them against the file
           a2l <file.a2l> [rom] [--limit N] import an A2L (optionally against the ROM) and report
           maps <rom> [--limit N] [--a2l F]  map finder; with --a2l, score hits against known maps
+          layout <rom> <file.ini|.tfchk> [--write out.tfchk]
+                                         build/load a checksum layout and verify it against the ROM
 
         Exit code 1 = something did not verify.
         """);
@@ -184,6 +187,46 @@ int FindMaps(string file, int limit, string? a2lPath)
         Console.WriteLine($"  precision: {100.0 * shape / Math.Max(1, found.Count):0.0}% of hits are a known map of the same shape");
     }
     return 0;
+}
+
+int LayoutCommand(string romPath, string? layoutPath, string? writePath)
+{
+    if (layoutPath == null) { Usage(); return 2; }
+    var fw = FirmwareFile.Load(romPath);
+    var image = new BinaryImage(fw.Data);
+    ChecksumLayout layout;
+    try
+    {
+        layout = layoutPath.EndsWith(".ini", StringComparison.OrdinalIgnoreCase)
+            ? ChecksumLayout.FromMe7SumIni(layoutPath, image.Span, Path.GetFileNameWithoutExtension(romPath))
+            : ChecksumLayout.Load(layoutPath);
+    }
+    catch (Exception ex) when (ex is FormatException or InvalidDataException or IOException)
+    {
+        Console.Error.WriteLine($"{Path.GetFileName(layoutPath)}: {ex.Message}");
+        return 1;
+    }
+    Console.WriteLine($"{layout.Name}  [{layout.Family}]  from {layout.Source}");
+    Console.WriteLine($"ROM {Path.GetFileName(romPath)}: {image.Length:N0} bytes; layout is for {layout.ImageSize:N0}; fits: {layout.Fits(image)}");
+
+    foreach (var w in layout.Warnings) Console.WriteLine($"  ! {w}");
+    var results = layout.Verify(image);
+    foreach (var r in results)
+    {
+        var b = r.Block;
+        Console.WriteLine($"  {(r.IsValid ? "OK  " : "FAIL")} {b.Name,-26} {b.AlgorithmName,-14} store 0x{b.StoreAddress:X}" +
+                          (b.ComplementAddress is { } c ? $"+inv 0x{c:X}" : "         ") +
+                          $" [{string.Join(", ", b.Ranges.Select(x => $"0x{x.Start:X}-0x{x.End - 1:X}"))}]" +
+                          (r.IsValid ? "" : $"  stored 0x{r.Stored:X} calculated 0x{r.Calculated:X}"));
+    }
+    int bad = results.Count(r => !r.IsValid);
+    if (writePath != null)
+    {
+        layout.Save(writePath);
+        Console.WriteLine($"Written {writePath}");
+    }
+    Console.WriteLine(bad == 0 ? $"{results.Count} blocks, all verify against this ROM." : $"{bad} of {results.Count} blocks do not verify against this ROM.");
+    return bad == 0 ? 0 : 1;
 }
 
 static double Entropy(byte[] data)

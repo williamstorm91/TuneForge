@@ -1,0 +1,302 @@
+using System.Globalization;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using TuneForge.Core.Binary;
+
+namespace TuneForge.Core.Checksums;
+
+/// <summary>One block of a layout that does not verify: what was stored, what it should be.</summary>
+public sealed record LayoutBlockResult(ChecksumBlock Block, uint Stored, uint Calculated, bool IsValid);
+
+/// <summary>
+/// A set of checksum blocks that belong to one ECU and software version, portable between projects and machines.
+///
+/// Why a separate file instead of discovering the checksums: real ECUs keep their checksum layout in code, not in a
+/// pattern that can be recognised. Bosch ME7.x, for example, stores the covered ranges as per-ROM constants that its
+/// own checksum routine reads, so two ROMs of the same family can differ. A layout records what a working tool or a
+/// tuner has established for a specific ROM, and this class can read one straight out of an ME7Sum <c>.ini</c> file.
+///
+/// Files are JSON (see <c>docs/checksum-layouts.md</c>):
+/// <code>
+/// { "format": "tuneforge-checksum-layout", "version": 1, "name": "Bosch ME7.5 8D0907551M",
+///   "family": "Bosch ME7.x", "source": "ME7Sum 8D0907551M.ini", "baseAddress": 2147483648,
+///   "imageSize": 524288, "blocks": [ … ChecksumBlock … ] }
+/// </code>
+/// </summary>
+public sealed class ChecksumLayout
+{
+    public const string FormatId = "tuneforge-checksum-layout";
+    public const int CurrentVersion = 1;
+    public const string Extension = ".tfchk";
+
+    private static readonly JsonSerializerOptions Json = new()
+    {
+        WriteIndented = true,
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        PropertyNameCaseInsensitive = true,
+        Converters = { new JsonStringEnumConverter() },
+        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
+    };
+
+    /// <summary>Always <see cref="FormatId"/>; checked on load so a wrong file fails loudly.</summary>
+    public string Format { get; set; } = FormatId;
+    public int Version { get; set; } = CurrentVersion;
+    public string Name { get; set; } = "";
+
+    /// <summary>ECU family the layout is for, e.g. "Bosch ME7.x"; informational.</summary>
+    public string Family { get; set; } = "";
+
+    /// <summary>Where the layout came from, e.g. "ME7Sum 8D0907551M.ini" or the project it was exported from.</summary>
+    public string Source { get; set; } = "";
+
+    /// <summary>Address of the image's first byte (0 for raw dumps, 0x80000000 for ME7 flash).</summary>
+    public uint BaseAddress { get; set; }
+
+    /// <summary>Image size the layout was made for; 0 means "any".</summary>
+    public int ImageSize { get; set; }
+
+    public List<ChecksumBlock> Blocks { get; set; } = [];
+
+    /// <summary>Things the reader had to skip or could not read (e.g. a range outside the file it was built from).</summary>
+    public List<string> Warnings { get; set; } = [];
+
+    public static ChecksumLayout FromProject(Projects.Project project, string name = "")
+    {
+        var layout = new ChecksumLayout
+        {
+            Name = name.Length > 0 ? name : project.Name,
+            Family = project.Info.EcuName,
+            Source = $"project {project.Name}",
+            BaseAddress = project.BaseAddress,
+            ImageSize = project.Original.Image.Length,
+            Blocks = project.Checksums.Select(b => b.Clone()).ToList(),
+        };
+        return layout;
+    }
+
+    // ---------------- verification ----------------
+
+    /// <summary>Checks every block against an image and returns the details, in list order.</summary>
+    public List<LayoutBlockResult> Verify(BinaryImage image)
+    {
+        var results = new List<LayoutBlockResult>(Blocks.Count);
+        foreach (var b in Blocks)
+        {
+            try
+            {
+                var r = ChecksumEngine.Verify(image, b);
+                results.Add(new LayoutBlockResult(b, r.Stored, r.Calculated, r.IsValid));
+            }
+            catch (Exception ex) when (ex is InvalidOperationException or ArgumentOutOfRangeException or IndexOutOfRangeException)
+            {
+                results.Add(new LayoutBlockResult(b, 0, 0, false));
+            }
+        }
+        return results;
+    }
+
+    /// <summary>True if the layout fits the image's size (or states no size) and the image is at least as large as the highest block.</summary>
+    public bool Fits(BinaryImage image) =>
+        (ImageSize == 0 || ImageSize == image.Length)
+        && Blocks.All(b => b.StoreAddress + b.ResultSize <= image.Length
+                           && b.Ranges.All(r => r.Start >= 0 && r.End <= image.Length)
+                           && (b.ComplementAddress is not { } c || c + b.ResultSize <= image.Length));
+
+    // ---------------- ME7Sum ini ----------------
+
+    /// <summary>
+    /// Builds a layout from an ME7Sum configuration file (the <c>*.ini</c> that ships with that tool for a ROM).
+    /// The ini names where the ROM keeps its descriptor tables; the ranges themselves are read from the ROM, exactly
+    /// as ME7Sum reads them, so the resulting layout is verified against the file it was built from.
+    ///
+    /// ME7 semantics, taken from me7sum.c: a block checksum is the sum of 16-bit <b>little-endian</b> words from
+    /// <c>start/2</c> to <c>end/2</c> inclusive in a 32-bit accumulator, stored as a <c>value/~value</c> pair; the three
+    /// CRCs are standard CRC-32 over <c>[start, end]</c> inclusive with the value stored as a little-endian u32.
+    /// </summary>
+    public static ChecksumLayout FromMe7SumIni(string iniPath, ReadOnlySpan<byte> rom, string name = "")
+    {
+        var ini = IniFile.Parse(File.ReadAllText(iniPath));
+        return FromMe7SumIni(ini, rom, name.Length > 0 ? name : Path.GetFileNameWithoutExtension(iniPath), Path.GetFileName(iniPath));
+    }
+
+    private static ChecksumLayout FromMe7SumIni(IniFile ini, ReadOnlySpan<byte> rom, string name, string source)
+    {
+        uint baseAddr = ini.Uint("rom_firmware_start");
+        uint mainTable = ini.Uint("rom_checksum_offset");
+        uint mainFinal = ini.Uint("rom_checksum_final");
+        uint blockStart = ini.Uint("rom_checksum_block_start");
+        int blockLen = (int)ini.Uint("rom_checksum_block_len", 0x10);
+        if (blockLen < 16 || blockLen > 0x100) throw new FormatException($"rom_checksum_block_len {blockLen} is not a sensible descriptor size.");
+
+        var layout = new ChecksumLayout
+        {
+            Name = name, Family = "Bosch ME7.x", Source = source,
+            BaseAddress = baseAddr, ImageSize = rom.Length,
+        };
+
+        int length = rom.Length;
+        bool InFile(uint address, out int offset)
+        {
+            long o = address >= baseAddr && baseAddr != 0 ? address - baseAddr : address;
+            offset = (int)Math.Clamp(o, int.MinValue, int.MaxValue);
+            return o >= 0 && o < length;
+        }
+        int Offset(uint address, string what)
+        {
+            if (InFile(address, out int o)) return o;
+            throw new FormatException($"{what} 0x{address:X} is outside the {length:N0}-byte file.");
+        }
+
+        // main ROM checksum: two ranges, one value/~value pair
+        if (mainTable != 0 && mainFinal != 0)
+        {
+            int t = Offset(mainTable, "rom_checksum_offset");
+            if (t + 16 > rom.Length) throw new FormatException("The checksum table does not fit in the file.");
+            var ranges = new List<ByteRange>(2);
+            for (int k = 0; k < 2; k++)
+            {
+                uint start = ChecksumMath.ReadU32(rom, t + k * 8, false);
+                uint end = ChecksumMath.ReadU32(rom, t + k * 8 + 4, false);
+                if (start == end) continue; // an unused half of the table
+                if (!InFile(start, out int rs) || !InFile(end, out int re) || re <= rs)
+                {
+                    layout.Warnings.Add($"Checksum table entry {k + 1} (0x{start:X}-0x{end:X}) is not inside this file; the ini does not belong to it.");
+                    continue;
+                }
+                ranges.Add(Me7Range(rs, re));
+            }
+            if (ranges.Count > 0)
+            {
+                int store = Offset(mainFinal, "rom_checksum_final");
+                layout.Blocks.Add(new ChecksumBlock
+                {
+                    Name = "Main checksum",
+                    Algorithm = ChecksumAlgorithm.Sum16Wide,
+                    Ranges = ranges,
+                    StoreAddress = store,
+                    StoreSize = 4,
+                    Endianness = Endianness.Little,
+                    // the value is the sum itself; the engine writes its inverse to ComplementAddress
+                    ComplementAddress = store + 4,
+                });
+            }
+        }
+
+        // multipoint blocks: 16-byte descriptors of start, end, value, ~value, terminated by 0xFFFFFFFF
+        if (blockStart != 0)
+        {
+            int at = Offset(blockStart, "rom_checksum_block_start");
+            for (int i = 0; i < 64 && at + 16 <= rom.Length; i++, at += blockLen)
+            {
+                uint start = ChecksumMath.ReadU32(rom, at, false);
+                if (start == 0xFFFFFFFF) break; // terminator
+                uint end = ChecksumMath.ReadU32(rom, at + 4, false);
+                if (start >= end) break;       // not a descriptor: stop rather than invent one
+                if (!InFile(start, out int rs) || !InFile(end, out int re) || re <= rs)
+                {
+                    layout.Warnings.Add($"Multipoint descriptor {i + 1} (0x{start:X}-0x{end:X}) is not inside this file; stopping there.");
+                    break;
+                }
+                layout.Blocks.Add(new ChecksumBlock
+                {
+                    Name = $"Block {i + 1} 0x{rs:X}-0x{re:X}",
+                    Algorithm = ChecksumAlgorithm.Sum16Wide,
+                    Ranges = [Me7Range(rs, re)],
+                    StoreAddress = at + 8,
+                    StoreSize = 4,
+                    Endianness = Endianness.Little,
+                    ComplementAddress = at + 12,
+                });
+            }
+        }
+
+        // three CRC-32 ranges stored as plain little-endian u32
+        for (int i = 1; i <= 3; i++)
+        {
+            uint start = ini.Uint($"rom_crc{i}_start");
+            uint end = ini.Uint($"rom_crc{i}_end");
+            uint store = ini.Uint($"rom_crc{i}");
+            if (start == 0 || end == 0 || store == 0) continue;
+            int rs = Offset(start, $"rom_crc{i}_start"), re = Offset(end, $"rom_crc{i}_end"), st = Offset(store, $"rom_crc{i}");
+            if (re < rs) throw new FormatException($"rom_crc{i}: end 0x{end:X} is before start 0x{start:X}.");
+            layout.Blocks.Add(new ChecksumBlock
+            {
+                Name = $"CRC {i} 0x{rs:X}-0x{re:X}",
+                Algorithm = ChecksumAlgorithm.Crc32,
+                Ranges = [new ByteRange(rs, re + 1)], // ME7 sums the end address too
+                StoreAddress = st,
+                StoreSize = 4,
+                Endianness = Endianness.Little,
+            });
+        }
+
+        if (layout.Blocks.Count == 0)
+            throw new FormatException(layout.Warnings.Count > 0
+                ? "None of the checksums this ini describes are inside the file: " + layout.Warnings[0]
+                : "The ini defines no checksums (no rom_checksum_offset/final, rom_checksum_block_start or rom_crc*).");
+        return layout;
+    }
+
+    /// <summary>
+    /// ME7 sums 16-bit words from start/2 to end/2 inclusive, so an odd end address still pulls in the following byte
+    /// and the range always starts on the even byte before <paramref name="start"/>.
+    /// </summary>
+    private static ByteRange Me7Range(int start, int end) => new(start & ~1, (end & ~1) + 2);
+
+    // ---------------- file I/O ----------------
+
+    public static ChecksumLayout Load(string path) => Parse(File.ReadAllText(path));
+
+    public static ChecksumLayout Parse(string json)
+    {
+        var layout = JsonSerializer.Deserialize<ChecksumLayout>(json, Json)
+                     ?? throw new InvalidDataException("The layout file is empty.");
+        if (layout.Format != FormatId)
+            throw new InvalidDataException($"Not a TuneForge checksum layout (format '{layout.Format}').");
+        if (layout.Version > CurrentVersion)
+            throw new InvalidDataException($"The layout was written by a newer TuneForge (version {layout.Version}).");
+        return layout;
+    }
+
+    public string ToJson() => JsonSerializer.Serialize(this, Json);
+
+    public void Save(string path) => File.WriteAllText(path, ToJson());
+
+    // ---------------- tiny INI reader ----------------
+
+    /// <summary>Reads the <c>key = value</c> files ME7Sum uses: sections in brackets, <c>;</c> and <c>#</c> comments, hex or decimal numbers.</summary>
+    private sealed class IniFile(Dictionary<string, string> values)
+    {
+        public static IniFile Parse(string text)
+        {
+            var values = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var raw in text.Split('\n'))
+            {
+                var line = raw.Trim();
+                if (line.Length == 0 || line[0] is ';' or '#' or '[') continue; // section names carry no information we need
+                int eq = line.IndexOf('=');
+                if (eq <= 0) continue;
+                string key = line[..eq].Trim();
+                string value = line[(eq + 1)..];
+                int comment = value.IndexOfAny([';', '#']);
+                if (comment >= 0) value = value[..comment];
+                if (key.Length > 0) values[key] = value.Trim();
+            }
+            return new IniFile(values);
+        }
+
+        public uint Uint(string key, uint fallback = 0)
+        {
+            if (!values.TryGetValue(key, out var text) || text.Length == 0) return fallback;
+            text = text.Trim();
+            if (text.StartsWith("0x", StringComparison.OrdinalIgnoreCase))
+                return uint.Parse(text.AsSpan(2), NumberStyles.HexNumber, CultureInfo.InvariantCulture);
+            // ME7Sum writes some values as plain 8000 hex without a prefix; a bare number with letters is hex
+            if (text.Any(char.IsLetter))
+                return uint.Parse(text, NumberStyles.HexNumber, CultureInfo.InvariantCulture);
+            return uint.Parse(text, CultureInfo.InvariantCulture);
+        }
+
+        public string Text(string key) => values.GetValueOrDefault(key, "");
+    }
+}
