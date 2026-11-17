@@ -46,13 +46,25 @@ public static class MapFinder
         options ??= new Options();
         var knownRanges = (known ?? []).Select(m => (m.Address, m.EndAddress)).ToList();
         var found = new List<FoundMap>();
-        foreach (var layout in Layouts)
+        var weakCurves = new List<FoundMap>();
+        // Set TUNEFORGE_PROFILE=1 to see where the time goes; the finder runs over every byte of a 1-4 MB image, so
+        // this is the only practical way to tell which pass is worth attention.
+        bool profile = Environment.GetEnvironmentVariable("TUNEFORGE_PROFILE") is "1" or "true";
+        var watch = new System.Diagnostics.Stopwatch();
+        // One pass over the bytes per layout, then every candidate check reads its cells from the array: the finder used
+        // to call ReadRaw for each cell of each candidate it considered, which dominated the time on a 1-4 MB image.
+        var elements = Layouts.Select(l => Elements(image, l)).ToArray();
+        int[] byteView = elements[2];   // the 8-bit reading of the same bytes, for LooksLikeBytePairs
+
+        foreach (var (layout, layoutIndex) in Layouts.Select((l, i) => (l, i)))
         {
             int size = layout.Type.Size();
             int o = 0;
+            watch.Restart();
+            var cells = elements[layoutIndex];
             while (o + size * 2 < image.Length)
             {
-                var hit = TryMap(image, o, layout, options) ?? (options.FindCurves ? TryCurve(image, o, layout, options) : null);
+                var hit = TryMap(cells, o / size, layout, options) ?? (options.FindCurves ? TryCurve(cells, o / size, layout, options, weakCurves) : null);
                 if (hit != null && !Overlaps(hit.Map, found, knownRanges))
                 {
                     found.Add(hit);
@@ -61,18 +73,51 @@ public static class MapFinder
                 }
                 o += size;
             }
+            if (profile) Console.Error.WriteLine($"  profile: counted {layout.Type} {layout.Endian} {watch.ElapsedMilliseconds} ms");
         }
+
+        if (profile) { watch.Stop(); Console.Error.WriteLine($"  profile: counted passes {watch.ElapsedMilliseconds} ms, {found.Count} hits"); }
 
         if (options.FindWithoutCounts)
         {
             var values = Layouts.Select(l => Elements(image, l)).ToArray();
             for (int li = 0; li < Layouts.Length; li++)
-                foreach (var hit in DataOnly(image, values[li], Layouts[li], options))
+            {
+                watch.Restart();
+                foreach (var hit in DataOnly(image, values[li], byteView, Layouts[li], options))
                     if (!Overlaps(hit.Map, found, knownRanges)) found.Add(hit);
+                if (profile) Console.Error.WriteLine($"  profile: data-only {Layouts[li].Type} {watch.ElapsedMilliseconds} ms");
+            }
             for (int li = 0; li < Layouts.Length; li++)
-                foreach (var hit in AxesWithoutCounts(image, values[li], Layouts[li], options))
+            {
+                watch.Restart();
+                foreach (var hit in AxesWithoutCounts(image, values[li], byteView, Layouts[li], options))
                     if (!Overlaps(hit.Map, found, knownRanges)) found.Add(hit);
+                if (profile) Console.Error.WriteLine($"  profile: axes-only {Layouts[li].Type} {watch.ElapsedMilliseconds} ms");
+            }
         }
+        // Weakest evidence last, and only where nothing stronger has claimed the bytes. Both lists are in address order
+        // and a weak curve has no inline axis, so one sweep with a moving pointer replaces the pairwise overlap test -
+        // which cost 950 ms of a 600 ms scan when it was written the obvious way.
+        if (weakCurves.Count > 0)
+        {
+            weakCurves.Sort((a, b) => a.Map.Address.CompareTo(b.Map.Address));
+            var occupied = found.Select(f => (Start: f.Map.Address, End: f.Map.EndAddress))
+                .Concat(knownRanges.Select(k => (Start: k.Address, End: k.EndAddress)))
+                .Where(r => r.End > r.Start)
+                .OrderBy(r => r.Start)
+                .ToList();
+            int cursor = 0;
+            foreach (var weak in weakCurves)
+            {
+                int start = weak.Map.Address, end = weak.Map.EndAddress;
+                while (cursor < occupied.Count && occupied[cursor].End <= start) cursor++;
+                if (cursor < occupied.Count && occupied[cursor].Start < end) continue;
+                found.Add(weak);
+                occupied.Insert(cursor, (start, end));
+            }
+        }
+
         int n = 1;
         foreach (var f in found.OrderBy(f => f.Map.Address))
             f.Map.Name = $"Potential {(f.Map.Kind == MapKind.Curve ? "curve" : "map")} {n++} ({f.Map.Columns}x{f.Map.Rows})";
@@ -90,41 +135,109 @@ public static class MapFinder
         return found.Any(f => f.Map.Address < end && start < f.Map.EndAddress) || known.Any(k => k.Start < end && start < k.End);
     }
 
-    private static FoundMap? TryMap(BinaryImage img, int o, Layout l, Options opt)
+    private static FoundMap? TryMap(int[] v, int i, Layout l, Options opt)
     {
         int s = l.Type.Size();
-        if (!img.Contains(o, 2 * s)) return null;
-        int nx = (int)img.ReadRaw(o, l.Type, l.Endian), ny = (int)img.ReadRaw(o + s, l.Type, l.Endian);
+        if (i + 1 >= v.Length) return null;
+        int nx = v[i], ny = v[i + 1];
         if (nx < opt.MinDimension || ny < opt.MinDimension || nx > opt.MaxDimension || ny > opt.MaxDimension) return null;
-        int xAddr = o + 2 * s, yAddr = xAddr + nx * s, dAddr = yAddr + ny * s;
-        if (!img.Contains(dAddr, nx * ny * s)) return null;
-        if (!Rising(img, xAddr, nx, l) || !Rising(img, yAddr, ny, l)) return null;
+        int xi = i + 2, yi = xi + nx, di = yi + ny;
+        if (di + nx * ny > v.Length) return null;
+        if (!Rising(v, xi, nx) || !Rising(v, yi, ny)) return null;
         // "counts" that are really the start of an evenly rising run (10, 20 | 30, 40 …) are not counts
-        double x0 = img.ReadRaw(xAddr, l.Type, l.Endian), x1 = img.ReadRaw(xAddr + s, l.Type, l.Endian);
+        int x0 = v[xi], x1 = v[xi + 1];
         if (ny - nx == x0 - ny && x1 - x0 == x0 - ny) return null;
-        if (ContinuesRun(img, yAddr, ny, dAddr, l)) return null;
-        if (RowEndRatio(Elements(img, l, dAddr, nx * ny), 0, ny, nx) < 1.5) return null;
-        double rough = Roughness(img, dAddr, ny, nx, l, out bool flat);
+        if (ContinuesRun(v, yi, ny, di)) return null;
+        if (RowEndRatio(v, di, ny, nx) < 1.5) return null;
+        double rough = Roughness(v, di, ny, nx, l, out bool flat);
         if (flat || rough > opt.MaxRoughness) return null;
-        var map = Build(dAddr, nx, ny, l, xAddr, yAddr);
+        var map = Build(di * s, nx, ny, l, xi * s, yi * s);
         return new FoundMap(map, Confidence(rough, opt));
     }
 
-    private static FoundMap? TryCurve(BinaryImage img, int o, Layout l, Options opt)
+    private static FoundMap? TryCurve(int[] v, int i, Layout l, Options opt, List<FoundMap> deferred)
     {
         int s = l.Type.Size();
-        if (!img.Contains(o, s)) return null;
-        int n = (int)img.ReadRaw(o, l.Type, l.Endian);
+        if (i >= v.Length) return null;
+        int n = v[i];
         if (n < opt.MinCurveLength || n > opt.MaxDimension) return null;
-        int xAddr = o + s, dAddr = xAddr + n * s;
-        if (!img.Contains(dAddr, n * s) || !Rising(img, xAddr, n, l)) return null;
-        double x0 = img.ReadRaw(xAddr, l.Type, l.Endian), x1 = img.ReadRaw(xAddr + s, l.Type, l.Endian);
-        if (x0 - n == x1 - x0) return null; // the "count" just starts an evenly rising run
-        if (ContinuesRun(img, xAddr, n, dAddr, l)) return null;
-        double rough = Roughness(img, dAddr, 1, n, l, out bool flat);
-        if (flat || rough > opt.MaxRoughness) return null;
-        var map = Build(dAddr, n, 1, l, xAddr, -1);
-        return new FoundMap(map, Confidence(rough, opt) - 10);
+        int xi = i + 1, di = xi + n;
+        if (di > v.Length) return null;
+
+        // (a) count, axis, values - the inline layout, exactly as before: an axis that rises, then smooth data
+        if (di + n <= v.Length && Rising(v, xi, n))
+        {
+            int x0 = v[xi], x1 = v[xi + 1];
+            // the "count" must not just start an evenly rising run
+            if (x0 - n != x1 - x0 && !ContinuesRun(v, xi, n, di))
+            {
+                double roughAxis = Roughness(v, di, 1, n, l, out bool flatAxis);
+                if (!flatAxis && roughAxis <= opt.MaxRoughness)
+                {
+                    var withAxis = Build(di * s, n, 1, l, xi * s, -1);
+                    return new FoundMap(withAxis, Confidence(roughAxis, opt) - 10);
+                }
+            }
+        }
+
+        // (b) count, values - the axis is stored elsewhere, as in the Siemens MS43 e-fan curve at 0x74712 of the
+        // reference data (count byte 6, six rising values, axis in a separate table). Accepted on curvature, not on
+        // Roughness: a short monotone curve is the smoothest thing there is, yet Roughness scores it at 0.6 because it
+        // expects steps of about a third of the range. Only reached when (a) fails, so inline curves are unchanged.
+        // 0.12, not the 0.35 that was tried first: the MS43 fan curve measures 0.023, and a looser limit put thousands of
+        // hits on structured data and a handful of them on four megabytes of random bytes.
+        double curvature = Curvature(v, xi, n);
+        if (curvature > 0.12) return null;
+        if (!Monotone(v, xi, n)) return null;                        // a table is ordered; code and text are not
+        if (xi + n < v.Length && ContinuesSmoothly(v, xi, n)) return null;   // the counted block has to end here
+        // Deferred: a table with an inline axis or a two-dimensional shape is better evidence for the same bytes, so this
+        // candidate is only kept if nothing stronger claimed them. Measured on the reference pack, letting it claim bytes
+        // first cost 20 of the 90 two-dimensional maps the finder otherwise locates.
+        var axisless = Build(xi * s, n, 1, l, -1, -1);
+        axisless.Description = $"Curve whose axis is stored elsewhere ({l.Type} {(l.Endian == Endianness.Big ? "HiLo" : "LoHi")}); check the axis before editing.";
+        deferred.Add(new FoundMap(axisless, Math.Max(10, 60 - (int)(curvature * 60))));
+        return null;
+    }
+
+    /// <summary>True if the run rises or falls all the way: a calibration curve is ordered, arbitrary bytes are not.</summary>
+    private static bool Monotone(int[] v, int start, int n)
+    {
+        bool up = true, down = true;
+        for (int k = 1; k < n && (up || down); k++)
+        {
+            if (v[start + k] < v[start + k - 1]) up = false;
+            if (v[start + k] > v[start + k - 1]) down = false;
+        }
+        return up || down;
+    }
+
+    /// <summary>
+    /// True if the element after the block carries on its last step, i.e. the "table" is really the middle of a longer
+    /// run - an axis or a constantly rising stretch of code rather than a counted table that ends where its count says.
+    /// </summary>
+    private static bool ContinuesSmoothly(int[] v, int start, int n)
+    {
+        double step = (v[start + n - 1] - v[start]) / Math.Max(1, n - 1);
+        double next = v[start + n] - v[start + n - 1];
+        return Math.Abs(next - step) <= Math.Max(1, Math.Abs(step) / 2);
+    }
+
+    /// <summary>
+    /// Smoothness of a one-dimensional sequence: mean |second difference| divided by its range. A curve that rises in
+    /// equal steps scores zero however few points it has, which <see cref="Roughness"/> cannot do: that metric expects
+    /// steps of about a third of the range and so scores a straight 6-point ramp at 0.6, rejecting every short monotone
+    /// curve - including the Siemens MS43 e-fan curve at 0x74712 in the reference data. Random data scores well above 1.
+    /// </summary>
+    private static double Curvature(int[] v, int start, int n)
+    {
+        if (n < 3) return double.MaxValue;
+        int min = int.MaxValue, max = int.MinValue;
+        for (int k = 0; k < n; k++) { if (v[start + k] < min) min = v[start + k]; if (v[start + k] > max) max = v[start + k]; }
+        double range = max - min;
+        if (range < 4) return double.MaxValue;                  // flat: nothing to edit
+        double sum = 0;
+        for (int k = 1; k + 1 < n; k++) sum += Math.Abs(v[start + k + 1] - 2 * v[start + k] + v[start + k - 1]);
+        return sum / range / (n - 2);
     }
 
     private const int MaxAxisBytes = 64 * 2;
@@ -139,12 +252,19 @@ public static class MapFinder
     }
 
     /// <summary>True if the data simply carries on an axis' even steps (one long ramp cut in two, not axis + data).</summary>
-    private static bool ContinuesRun(BinaryImage img, int axisAddr, int n, int dAddr, Layout l)
+    private static bool ContinuesRun(int[] v, int axisIndex, int n, int dataIndex)
     {
-        int s = l.Type.Size();
-        double a = img.ReadRaw(axisAddr + (n - 2) * s, l.Type, l.Endian), b = img.ReadRaw(axisAddr + (n - 1) * s, l.Type, l.Endian);
-        double d0 = img.ReadRaw(dAddr, l.Type, l.Endian), d1 = img.ReadRaw(dAddr + s, l.Type, l.Endian);
+        double a = v[axisIndex + n - 2], b = v[axisIndex + n - 1];
+        double d0 = v[dataIndex], d1 = v[dataIndex + 1];
         return b - a == d0 - b && d1 - d0 == b - a;
+    }
+
+    /// <summary>Strictly rising run of <paramref name="n"/> elements, read from the element array.</summary>
+    private static bool Rising(int[] v, int start, int n)
+    {
+        if (start + n > v.Length) return false;
+        for (int k = 1; k < n; k++) if (v[start + k] <= v[start + k - 1]) return false;
+        return true;
     }
 
     private static int[] Elements(BinaryImage img, Layout l, int addr, int count)
@@ -169,7 +289,7 @@ public static class MapFinder
     /// Pass 3: <c>[axis A][axis B][values]</c> with no count fields. Runs are anchored at their end (where the values drop),
     /// because the first axis may be glued to a smaller value in front of it and the second may run straight into rising data.
     /// </summary>
-    private static List<FoundMap> AxesWithoutCounts(BinaryImage img, int[] v, Layout l, Options opt)
+    private static List<FoundMap> AxesWithoutCounts(BinaryImage img, int[] v, int[] byteView, Layout l, Options opt)
     {
         var hits = new List<FoundMap>();
         int s = l.Type.Size();
@@ -186,19 +306,19 @@ public static class MapFinder
                 for (int na = opt.MinDimension; na <= Math.Min(j - i, opt.MaxDimension); na++)
                 {
                     int a = j - na;
-                    if (!Rising(img, a * s, na, l)) continue;
+                    if (!Rising(v, a, na)) continue;
                     for (int nb = opt.MinDimension; nb <= longest; nb++)
                     {
                         int d = j + nb;
-                        if (d + na * nb + 1 > v.Length || !Rising(img, j * s, nb, l) || ContinuesRun(img, j * s, nb, d * s, l)) continue;
+                        if (d + na * nb + 1 > v.Length || !Rising(v, j, nb) || ContinuesRun(v, j, nb, d)) continue;
                         // which axis runs along the rows? try both and keep the smoother reading
-                        foreach (var (cols, rows, xAddr, yAddr) in new[] { (na, nb, a * s, j * s), (nb, na, j * s, a * s) })
+                        foreach (var (cols, rows, xIndex, yIndex) in new[] { (na, nb, a, j), (nb, na, j, a) })
                         {
                             if (RowEndRatio(v, d, rows, cols) < 2.5) continue;
-                            double rough = Roughness(img, d * s, rows, cols, l, out bool flat);
-                            if (flat || rough > opt.MaxRoughness || rough >= bestRough || LooksLikeBytePairs(img, d * s, rows, cols, l)) continue;
+                            double rough = Roughness(v, d, rows, cols, l, out bool flat);
+                            if (flat || rough > opt.MaxRoughness || rough >= bestRough || LooksLikeBytePairs(byteView, d * (l.Type.Size() == 2 ? 2 : 1), rows, cols, l)) continue;
                             bestRough = rough;
-                            best = new FoundMap(Build(d * s, cols, rows, l, xAddr, yAddr), Confidence(rough, opt) - 5);
+                            best = new FoundMap(Build(d * s, cols, rows, l, xIndex * s, yIndex * s), Confidence(rough, opt) - 5);
                         }
                     }
                 }
@@ -213,7 +333,7 @@ public static class MapFinder
     /// Pass 2: blocks that are smooth from one row to the next for some width W (values W elements apart are close),
     /// smooth along each row, and show a jump where one row ends and the next starts.
     /// </summary>
-    private static List<FoundMap> DataOnly(BinaryImage img, int[] v, Layout l, Options opt)
+    private static List<FoundMap> DataOnly(BinaryImage img, int[] v, int[] byteView, Layout l, Options opt)
     {
         int s = l.Type.Size();
         double absTol = Math.Max(2, (l.Type.MaxRaw() - l.Type.MinRaw()) / 256);
@@ -254,8 +374,8 @@ public static class MapFinder
                     int rows = Math.Min(opt.MaxDimension, rowsTotal - r0);
                     int st = start + r0 * cols;
                     if (RowEndRatio(v, st, rows, cols) < 2.5) continue;
-                    double rough = Roughness(img, st * s, rows, cols, l, out bool flat);
-                    if (!flat && rough <= opt.MaxRoughness && !LooksLikeBytePairs(img, st * s, rows, cols, l)) local.Add((st, cols, rows, rough));
+                    double rough = Roughness(v, st, rows, cols, l, out bool flat);
+                    if (!flat && rough <= opt.MaxRoughness && !LooksLikeBytePairs(byteView, st * (l.Type.Size() == 2 ? 2 : 1), rows, cols, l)) local.Add((st, cols, rows, rough));
                 }
             }
 
@@ -318,10 +438,11 @@ public static class MapFinder
     /// bytes read as 8-bit values (twice as many columns) are smooth too; a real 16-bit table read that way alternates
     /// between high and low bytes and is rough.
     /// </summary>
-    private static bool LooksLikeBytePairs(BinaryImage img, int addr, int rows, int cols, Layout l)
+    /// <param name="bytes8">The same bytes read as 8-bit values; a 16-bit element index maps to twice that byte index.</param>
+    private static bool LooksLikeBytePairs(int[] bytes8, int startByte, int rows, int cols, Layout l)
     {
         if (l.Type != CellType.UInt16) return false;
-        double rough = Roughness(img, addr, rows, cols * 2, new Layout(CellType.UInt8, Endianness.Big), out bool flat);
+        double rough = Roughness(bytes8, startByte, rows, cols * 2, new Layout(CellType.UInt8, Endianness.Big), out bool flat);
         return !flat && rough < 0.45;
     }
 
@@ -443,32 +564,30 @@ public static class MapFinder
     /// divided by what uniformly random values would give ((n−1)/3 per line). Smooth tables score well below 0.5,
     /// random data around 1.
     /// </summary>
-    private static double Roughness(BinaryImage img, int addr, int rows, int cols, Layout l, out bool flat)
+    private static double Roughness(int[] cells, int start, int rows, int cols, Layout l, out bool flat)
     {
-        int s = l.Type.Size();
-        var v = new double[rows, cols];
         double min = double.MaxValue, max = double.MinValue;
-        for (int r = 0; r < rows; r++)
-            for (int c = 0; c < cols; c++)
-            {
-                double x = img.ReadRaw(addr + (r * cols + c) * s, l.Type, l.Endian);
-                v[r, c] = x;
-                min = Math.Min(min, x);
-                max = Math.Max(max, x);
-            }
+        int count = rows * cols;
+        for (int k = 0; k < count; k++)
+        {
+            int x = cells[start + k];
+            if (x < min) min = x;
+            if (x > max) max = x;
+        }
         flat = max == min || min == l.Type.MaxRaw() || max - min < 3;
         if (flat) return double.MaxValue;
         double range = max - min, actual = 0, expected = 0;
         if (cols > 1)
             for (int r = 0; r < rows; r++)
             {
-                for (int c = 1; c < cols; c++) actual += Math.Abs(v[r, c] - v[r, c - 1]) / range;
+                int b = start + r * cols;
+                for (int c = 1; c < cols; c++) actual += Math.Abs(cells[b + c] - cells[b + c - 1]) / range;
                 expected += (cols - 1) / 3.0;
             }
         if (rows > 1)
             for (int c = 0; c < cols; c++)
             {
-                for (int r = 1; r < rows; r++) actual += Math.Abs(v[r, c] - v[r - 1, c]) / range;
+                for (int r = 1; r < rows; r++) actual += Math.Abs(cells[start + r * cols + c] - cells[start + (r - 1) * cols + c]) / range;
                 expected += (rows - 1) / 3.0;
             }
         return actual / expected;

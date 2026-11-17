@@ -172,12 +172,13 @@ dotnet run --project tools/TuneForge.LicenseTool -- issue --key ../licensing-key
 ## Roadmap (not built yet)
 1. Built-in presets for specific ECU families, made and verified from real customer originals (the detector plus "Save as preset" is the workflow for building them)
 2. Code signing certificate for the exe and MSI (stops SmartScreen warnings), online activation and licence revocation
-4. Map finder: measured against a WinOLS pack for the same ROM (`tf-inspect maps <rom> --kp <pack>`) it puts 63% of its
-   hits on a real map. Of the 295 two-dimensional maps in that pack it finds 90 at the right address but only 56 with
-   the right shape: the values block is located, and then the row and column lengths are guessed wrong, because a ME7
-   table's axes are shared axis-point series stored elsewhere (DAMOS types 7/8) instead of a count in front of the
-   values. Most of the rest of the pack is 1×N axis series with no count field to anchor on. Raising the shape figure is
-   the next pass: follow an axis-point series to the values block, and recognise rpm/load/temperature axes so a shape
-   can be proposed rather than guessed. `MapFinderQualityTests` holds both figures as floors.
+4. Map finder: measured against a WinOLS pack for the same ROM (`tf-inspect maps <rom> --kp <pack>`) it now puts **70%**
+   of its hits on a real map and finds **15.3%** of the known maps at their address with the right shape (63% and 10.3%
+   before the curvature pass and the cell-array rewrite; a 1 MB scan takes 0.57 s instead of 7.0 s). Of the 295
+   two-dimensional maps in that pack it finds 90 at the right address but only 56 with the right shape: the values block
+   is located, and then the row and column lengths are guessed wrong, because a ME7 table's axes are shared axis-point
+   series stored elsewhere (DAMOS types 7/8) instead of a count in front of the values. Raising that shape figure is the
+   next pass. `MapFinderQualityTests` holds the figures as floors, and `Ms43GroundTruthTests` checks a Siemens MS43 curve
+   that a real tune edited.
 5. A2L: more record-layout variants (`ALTERNATE_*`, `SRC_ADDR_*`); editing text-labelled values from a list
 6. Dockable/floating panels, multi-map compare

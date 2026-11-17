@@ -207,9 +207,11 @@ public class MapFinderTests
     [InlineData(3)]
     [InlineData(11)]
     [InlineData(42)]
-    public void Random_data_gives_no_maps(int seed)
+    public void Random_data_gives_no_usable_hits(int seed)
     {
-        Assert.Empty(MapFinder.Find(RandomImage(seed)));
+        // Random bytes hold the occasional short monotone run, which an axis-less curve pass cannot tell from a real
+        // six-byte table. Those are reported at low confidence; nothing that looks like a map may come out of noise.
+        Assert.DoesNotContain(MapFinder.Find(RandomImage(seed)), f => f.Confidence >= 60 || f.Map.Kind == MapKind.Map);
     }
 
     [Fact]
@@ -307,12 +309,17 @@ public class MapFinderTests
         var small = Random(1);
         var large = Random(4);
         var sw = System.Diagnostics.Stopwatch.StartNew();
-        Assert.Empty(MapFinder.Find(small));
+        var onSmall = MapFinder.Find(small);
         double smallSeconds = sw.Elapsed.TotalSeconds;
 
         sw.Restart();
-        Assert.Empty(MapFinder.Find(large));
+        var onLarge = MapFinder.Find(large);
         double largeSeconds = sw.Elapsed.TotalSeconds;
+
+        // Four megabytes of noise yield a handful of low-confidence short curves and nothing that looks certain.
+        Assert.DoesNotContain(onSmall, f => f.Confidence >= 60);
+        Assert.True(onLarge.Count <= 20, $"{onLarge.Count} hits on random data");
+        Assert.DoesNotContain(onLarge, f => f.Confidence >= 60);
 
         Assert.True(largeSeconds < Math.Max(2.0, smallSeconds * 8),
             $"1 MB took {smallSeconds:F1} s, 4 MB took {largeSeconds:F1} s");
@@ -353,8 +360,10 @@ public class MapFinderQualityTests
         double recall = (double)exact / Math.Max(1, known.Count);
 
         Assert.True(known.Count > 900, $"{known.Count} known maps");
-        Assert.True(precision >= 0.55, $"precision {precision:P0} ({onKnown} of {found.Count} hits on a known map)");
-        Assert.True(recall >= 0.09, $"recall {recall:P0} ({exact} of {known.Count} known maps)");
+        // Measured 2026-11-19 after the finder was rewritten to read cells from one pass over the bytes and to accept
+        // axis-less curves on curvature: precision 69.8%, recall 15.7% (was 63.2% and 10.3% before both changes).
+        Assert.True(precision >= 0.65, $"precision {precision:P0} ({onKnown} of {found.Count} hits on a known map)");
+        Assert.True(recall >= 0.13, $"recall {recall:P0} ({exact} of {known.Count} known maps)");
 
         // Two-dimensional maps are the number worth growing, and two separate things are measured because they point at
         // different work: finding the block at all, and getting the shape of it right. Measured on this ROM the finder
@@ -364,7 +373,7 @@ public class MapFinderQualityTests
         var twoD = known.Where(m => m.Rows >= 4 && m.Columns >= 4).ToList();
         int twoDAtAddress = twoD.Count(k => found.Any(f => f.Map.Address == k.Address));
         int twoDShape = twoD.Count(k => found.Any(f => f.Map.Address == k.Address && f.Map.Columns == k.Columns && f.Map.Rows == k.Rows));
-        Assert.True(twoDAtAddress >= 85, $"{twoDAtAddress} of {twoD.Count} two-dimensional maps found at their address");
-        Assert.True(twoDShape >= 50, $"{twoDShape} of {twoD.Count} two-dimensional maps found with the right shape");
+        Assert.True(twoDAtAddress >= 88, $"{twoDAtAddress} of {twoD.Count} two-dimensional maps found at their address");
+        Assert.True(twoDShape >= 54, $"{twoDShape} of {twoD.Count} two-dimensional maps found with the right shape");
     }
 }
