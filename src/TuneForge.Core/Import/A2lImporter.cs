@@ -47,7 +47,7 @@ public static class A2lImporter
     }
 
     private sealed record Layout(CellType FncType, bool ColumnMajor, CellType? AxisXType, CellType? AxisYType,
-        List<(int Pos, string Kind, CellType Type)> Items, bool Static);
+        List<(int Pos, string Kind, CellType Type)> Items, bool Static, string FncTypeName = "", bool FncTypeSupported = true);
 
     /// <summary>Supported = the conversion is represented exactly (otherwise raw values are shown).</summary>
     private sealed record Compu(Scaling Scaling, string Unit, bool Supported, string Kind = "");
@@ -86,8 +86,12 @@ public static class A2lImporter
         var axisPts = all.Where(b => b.Keyword == "AXIS_PTS").GroupBy(b => b.Arg(0)).ToDictionary(g => g.Key, g => new AxisPts(
             ParseLong(g.First().Arg(2)), g.First().Arg(4), g.First().Arg(6), (int)ParseLong(g.First().Arg(7))));
         var groups = new Dictionary<string, string>();
-        foreach (var grp in all.Where(b => b.Keyword == "GROUP"))
-            foreach (var refs in grp.Children.Where(c => c.Keyword == "REF_CHARACTERISTIC"))
+        // Folders come from GROUP (ASAM's own grouping) and from FUNCTION, which is what Bosch's generator writes:
+        // an EDC17 file has 928 FUNCTION blocks and no GROUP at all, so trusting GROUP alone left every one of its
+        // 26,000 characteristics unfolded. DEF_CHARACTERISTIC and REF_CHARACTERISTIC both list characteristic names;
+        // the first block that mentions a characteristic names its folder.
+        foreach (var grp in all.Where(b => b.Keyword is "GROUP" or "FUNCTION"))
+            foreach (var refs in grp.Children.Where(c => c.Keyword is "REF_CHARACTERISTIC" or "DEF_CHARACTERISTIC"))
                 foreach (var name in refs.Args) groups.TryAdd(name, grp.Arg(0));
 
         var characteristics = all.Where(b => b.Keyword == "CHARACTERISTIC").ToList();
@@ -103,6 +107,8 @@ public static class A2lImporter
                 long address = ParseLong(ch.Arg(3));
                 string layoutName = ch.Arg(4), conv = ch.Arg(6);
                 if (!layouts.TryGetValue(layoutName, out var layout)) throw new FormatException($"unknown RECORD_LAYOUT {layoutName}");
+                if (!layout.FncTypeSupported)
+                    throw new FormatException($"value type {layout.FncTypeName} (RECORD_LAYOUT {layoutName}) has no cell type in this engine");
                 var compu = compus.GetValueOrDefault(conv) ?? new Compu(Scaling.Identity, "", true);
                 if (!compu.Supported) result.Warnings.Add($"'{name}': COMPU_METHOD {conv} ({compu.Kind}) is not supported; raw values are shown.");
 
@@ -306,6 +312,7 @@ public static class A2lImporter
     {
         var items = new List<(int, string, CellType)>();
         CellType fnc = CellType.UInt16; bool colMajor = false; CellType? ax = null, ay = null; bool isStatic = false;
+        string fncName = ""; bool fncSupported = true;
         foreach (var line in b.Lines)
         {
             if (line[0] == "STATIC_RECORD_LAYOUT") isStatic = true;
@@ -313,14 +320,21 @@ public static class A2lImporter
             string kw = line[0];
             if (kw is "FNC_VALUES" or "AXIS_PTS_X" or "AXIS_PTS_Y" or "NO_AXIS_PTS_X" or "NO_AXIS_PTS_Y")
             {
-                var t = ParseDataType(line[2]);
+                CellType? parsed = ParseDataType(line[2]);
+                CellType t = parsed ?? fnc;
                 items.Add(((int)ParseLong(line[1]), kw, t));
-                if (kw == "FNC_VALUES") { fnc = t; colMajor = line.Length > 3 && line[3] == "COLUMN_DIR"; }
-                else if (kw == "AXIS_PTS_X") ax = t;
-                else if (kw == "AXIS_PTS_Y") ay = t;
+                if (kw == "FNC_VALUES")
+                {
+                    colMajor = line.Length > 3 && line[3] == "COLUMN_DIR";
+                    fncName = line[2];
+                    if (parsed is { } supported) fnc = supported;
+                    else fncSupported = false;
+                }
+                else if (kw == "AXIS_PTS_X") ax = parsed;
+                else if (kw == "AXIS_PTS_Y") ay = parsed;
             }
         }
-        return new Layout(fnc, colMajor, ax, ay, items, isStatic);
+        return new Layout(fnc, colMajor, ax, ay, items, isStatic, fncName, fncSupported);
     }
 
     private static Compu ParseCompu(Block b, Dictionary<string, Block> tabs)
@@ -399,7 +413,12 @@ public static class A2lImporter
         return list;
     }
 
-    private static CellType ParseDataType(string t) => t switch
+    /// <summary>
+    /// Cell type of an A2L data type. Null when the type has no cell type in this engine: 64-bit values
+    /// (FLOAT64_IEEE, A_UINT64, A_INT64) and anything unknown. A characteristic with such a value type is skipped with a
+    /// warning - it used to abort the whole file, which lost the other twenty thousand definitions in it.
+    /// </summary>
+    private static CellType? ParseDataType(string t) => t switch
     {
         "UBYTE" => CellType.UInt8,
         "SBYTE" => CellType.Int8,
@@ -408,7 +427,7 @@ public static class A2lImporter
         "ULONG" => CellType.UInt32,
         "SLONG" => CellType.Int32,
         "FLOAT32_IEEE" => CellType.Float32,
-        _ => throw new FormatException($"data type {t} not supported"),
+        _ => null,
     };
 
     private static Endianness ParseByteOrder(string v, Endianness fallback) => v switch
@@ -418,11 +437,18 @@ public static class A2lImporter
         _ => fallback,
     };
 
-    /// <summary>ECU addresses (e.g. 0x80000000) are rebased so the lowest one falls inside the image.</summary>
+    /// <summary>
+    /// ECU addresses are rebased to offsets. With an image the base is the power-of-two block the lowest address falls
+    /// in, so the addresses land inside the file; without one the lowest address becomes zero, because a definition set
+    /// converted with no ROM is addressed relative to its own start. Either way the arithmetic is 64-bit: a TriCore A2L
+    /// addresses 0x80000000 and up, which does not fit in an int.
+    /// </summary>
     private static long DetectOffset(IEnumerable<long> addresses, int imageLength)
     {
         var list = addresses.ToList();
-        if (list.Count == 0 || imageLength <= 0 || list.Max() < imageLength) return 0;
+        if (list.Count == 0) return 0;
+        if (imageLength <= 0) return list.Min() & ~0xFFFFL;
+        if (list.Max() < imageLength) return 0;
         long pow2 = 1;
         while (pow2 < imageLength) pow2 <<= 1;
         return list.Min() & ~(pow2 - 1);
@@ -558,6 +584,9 @@ public static class A2lImporter
         }
 
         // Number of positional parameters per block keyword (ASAM MCD-2 MC 1.7). Unknown blocks: none.
+        // A name list has no upper bound: DEF_CHARACTERISTIC was missing from this table, so the 5,000 characteristic
+        // names a Bosch ME7.5 file lists under its functions were read as keyword-led lines and thrown away, which is
+        // why folders only ever covered 3% of an A2L instead of all of it.
         private static readonly Dictionary<string, int> PositionalCount = new()
         {
             ["CHARACTERISTIC"] = 9,
@@ -575,6 +604,13 @@ public static class A2lImporter
             ["MEASUREMENT"] = 8,
             ["FUNCTION"] = 2,
             ["REF_CHARACTERISTIC"] = int.MaxValue,
+            ["DEF_CHARACTERISTIC"] = int.MaxValue,
+            ["REF_MEASUREMENT"] = int.MaxValue,
+            ["DEF_MEASUREMENT"] = int.MaxValue,
+            ["IN_MEASUREMENT"] = int.MaxValue,
+            ["OUT_MEASUREMENT"] = int.MaxValue,
+            ["LOC_MEASUREMENT"] = int.MaxValue,
+            ["SUB_FUNCTION"] = int.MaxValue,
             ["SUB_GROUP"] = int.MaxValue,
             ["FIX_AXIS_PAR_LIST"] = int.MaxValue,
         };

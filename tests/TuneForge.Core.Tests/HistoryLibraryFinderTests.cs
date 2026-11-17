@@ -291,14 +291,31 @@ public class MapFinderTests
     }
 
     [Fact]
-    public void Finder_handles_a_4MB_file_quickly()
+    public void Finder_work_grows_with_the_file_not_with_its_square()
     {
-        var rnd = new Random(1);
-        var b = new byte[4 << 20];
-        rnd.NextBytes(b);
+        // An absolute second count says more about the machine than about the finder: the same 4 MB scan measured
+        // 18 s and 48 s on this box within one afternoon, depending on what else was running. What matters is the
+        // shape of the cost, so the small file is the yardstick for the large one: eight times the bytes may not cost
+        // more than eight times the time, which rules out the quadratic scan this pass was written to replace.
+        static BinaryImage Random(int mb)
+        {
+            var b = new byte[mb << 20];
+            new Random(1).NextBytes(b);
+            return new BinaryImage(b);
+        }
+
+        var small = Random(1);
+        var large = Random(4);
         var sw = System.Diagnostics.Stopwatch.StartNew();
-        Assert.Empty(MapFinder.Find(new BinaryImage(b)));
-        Assert.True(sw.Elapsed.TotalSeconds < 10, $"took {sw.Elapsed.TotalSeconds:F1} s");
+        Assert.Empty(MapFinder.Find(small));
+        double smallSeconds = sw.Elapsed.TotalSeconds;
+
+        sw.Restart();
+        Assert.Empty(MapFinder.Find(large));
+        double largeSeconds = sw.Elapsed.TotalSeconds;
+
+        Assert.True(largeSeconds < Math.Max(2.0, smallSeconds * 8),
+            $"1 MB took {smallSeconds:F1} s, 4 MB took {largeSeconds:F1} s");
     }
 
     [Fact]

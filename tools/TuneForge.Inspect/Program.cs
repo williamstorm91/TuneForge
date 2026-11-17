@@ -15,8 +15,20 @@ using TuneForge.Core.Maps;
 if (args.Length < 2) { Usage(); return 2; }
 string command = args[0].ToLowerInvariant();
 string path = args[1];
-var flags = args.Skip(2).Where(a => a.StartsWith("--")).ToHashSet();
-var rest = args.Skip(2).Where(a => !a.StartsWith("--")).ToList();
+
+// Options are `--name value` or a bare `--name`; a positional argument must never be an option's value, or
+// `a2l file.a2l --limit 0` would look for a ROM called "0".
+var valueOptions = new[] { "--limit", "--a2l", "--kp", "--rom", "--write", "--write-rom" };
+var positionals = new List<string>();
+var flags = new HashSet<string>();
+for (int i = 2; i < args.Length; i++)
+{
+    string a = args[i];
+    if (!a.StartsWith("--", StringComparison.Ordinal)) { positionals.Add(a); continue; }
+    flags.Add(a);
+    if (valueOptions.Contains(a) && i + 1 < args.Length && !args[i + 1].StartsWith("--", StringComparison.Ordinal)) i++;
+}
+var rest = positionals;
 int limit = int.TryParse(ValueOf("--limit"), out int l) ? l : 10;
 
 switch (command)
@@ -113,7 +125,13 @@ int A2l(string file, string? romPath, int limit)
     BinaryImage? image = null;
     if (romPath != null)
     {
-        var fw = FirmwareFile.Load(romPath);
+        FirmwareImage fw;
+        try { fw = FirmwareFile.Load(romPath); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
+        {
+            Console.Error.WriteLine($"{romPath}: {ex.Message}");
+            return 1;
+        }
         image = new BinaryImage(fw.Data);
         Console.WriteLine($"ROM {Path.GetFileName(romPath)}: {fw.Data.Length:N0} bytes, base 0x{fw.BaseAddress:X}");
     }
@@ -138,6 +156,9 @@ int A2l(string file, string? romPath, int limit)
     Console.WriteLine($"\n{Path.GetFileName(file)}: {r.Maps.Count} characteristics imported in {sw.ElapsedMilliseconds} ms");
     Console.WriteLine($"  kinds: " + string.Join(", ", r.Maps.GroupBy(m => m.Kind).OrderBy(g => g.Key).Select(g => $"{g.Key} {g.Count()}")));
     Console.WriteLine($"  sizes: " + string.Join(", ", r.Maps.GroupBy(m => $"{m.Columns}x{m.Rows}").OrderByDescending(g => g.Count()).Take(8).Select(g => $"{g.Key} ({g.Count()})")));
+    Console.WriteLine($"  folders: {r.Maps.Select(m => m.Folder).Where(f => f.Length > 0).Distinct().Count()} named folders, " +
+                      $"{r.Maps.Count(m => m.Folder.Length > 0)} of {r.Maps.Count} characteristics assigned, " +
+                      $"{r.Maps.Count(m => m.Unit.Length > 0)} with a unit");
     Console.WriteLine($"  warnings: {r.Warnings.Count}");
     foreach (var w in r.Warnings.Take(limit)) Console.WriteLine($"    - {w}");
     if (r.Warnings.Count > limit) Console.WriteLine($"    ... {r.Warnings.Count - limit} more");

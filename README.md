@@ -95,6 +95,10 @@ dotnet run --project tools/TuneForge.LicenseTool -- issue --key ../licensing-key
 ## Added in v0.5
 - **Undo for map definitions.** New map, edit properties, duplicate, delete, import (XDF/A2L) and Find maps are undoable. Ctrl+Z / Ctrl+Y undo whichever happened last, a definition change or a binary edit (the two histories share one sequence). Undo restores definitions in place, so open map tabs stay open, and a deleted map comes back as the same map.
 - **Non-linear scaling.** Besides factor/offset, a scaling can be a rational function or a lookup table (interpolated or stepped). It's stored in `.tfp`, shown in the map header, and kept when you edit other properties. The +/− keys step whole raw values, so they work with any scaling.
+- **A2L across ECU families, not just ME7.** Checked against real definition sets for ME7.5, EDC16U34 and EDC17CP46:
+  Bosch groups characteristics with `FUNCTION` blocks, which this now reads (EDC17CP46: 26,079 characteristics in 772
+  folders), 32-bit TriCore addresses rebase without overflow, and a 64-bit value type skips only its own characteristic
+  instead of aborting the file.
 - **A2L import:**
   - `RAT_FUNC` of any form (for example 1/x), `TAB_INTP` / `TAB_NOINTP` through `COMPU_TAB`, and `TAB_VERB` shown as raw numbers;
   - axis point counts stored in the binary (`NO_AXIS_PTS_X/Y`) are read from the original, so maps get their real size and the values behind a short axis land at the right address;
