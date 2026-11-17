@@ -35,7 +35,7 @@ public sealed class LicenseWindow : Window
         machine.Children.Add(copy);
         machine.Children.Add(new TextBlock { Text = $"Machine ID:  {_lm.MachineId}", FontFamily = new FontFamily("Consolas"), VerticalAlignment = VerticalAlignment.Center });
         root.Children.Add(machine);
-        root.Children.Add(new TextBlock { Text = "Send the machine ID with your order if you buy a licence bound to this computer.", Foreground = Brushes.Gray, FontSize = 11, Margin = new Thickness(0, 2, 0, 12) });
+        root.Children.Add(new TextBlock { Text = "Send the machine ID with your order if you buy a licence bound to this computer.", Foreground = Theme.InkMuted, FontSize = 11, Margin = new Thickness(0, 2, 0, 12) });
 
         root.Children.Add(new TextBlock { Text = "Licence key", FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 4) });
         root.Children.Add(_key);

@@ -423,7 +423,7 @@
                 </Grid.RowDefinitions>
                 <TabControl x:Name="Docs" Margin="4,4,4,0" BorderBrush="{DynamicResource Line}" SelectionChanged="Docs_SelectionChanged">
                     <TabItem x:Name="StartTab" Header="Start">
-                        <ScrollViewer VerticalScrollBarVisibility="Auto" Background="White">
+                        <ScrollViewer VerticalScrollBarVisibility="Auto" Background="{DynamicResource Paper}">
                             <StackPanel Margin="48,36" MaxWidth="760" HorizontalAlignment="Left">
                                 <TextBlock Text="TuneForge" FontSize="30" FontWeight="SemiBold" />
                                 <TextBlock Text="Open an original read to start, or continue a project." Foreground="{DynamicResource Muted}" Margin="0,4,0,22" FontSize="14" />
@@ -481,7 +481,7 @@
                         </DockPanel>
                     </TabItem>
                     <TabItem x:Name="InfoTab" Header="Project">
-                        <ScrollViewer VerticalScrollBarVisibility="Auto" Background="White">
+                        <ScrollViewer VerticalScrollBarVisibility="Auto" Background="{DynamicResource Paper}">
                             <Grid x:Name="InfoGrid" Margin="24" MaxWidth="680" HorizontalAlignment="Left">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="170" />
@@ -521,7 +521,7 @@
 
     <!-- Command palette overlay -->
     <Grid x:Name="PaletteOverlay" Background="#55000000" Visibility="Collapsed" MouseLeftButtonDown="PaletteOverlay_MouseDown">
-        <Border Width="620" VerticalAlignment="Top" Margin="0,90,0,0" Background="White" CornerRadius="10" Padding="0,0,0,8" MouseLeftButtonDown="PaletteBox_MouseDown">
+        <Border Width="620" VerticalAlignment="Top" Margin="0,90,0,0" Background="{DynamicResource Chrome}" CornerRadius="10" Padding="0,0,0,8" MouseLeftButtonDown="PaletteBox_MouseDown">
             <Border.Effect><DropShadowEffect BlurRadius="24" ShadowDepth="4" Opacity="0.3" /></Border.Effect>
             <DockPanel>
                 <TextBox x:Name="PaletteText" DockPanel.Dock="Top" FontSize="16" Padding="12,10" BorderThickness="0,0,0,1" BorderBrush="{DynamicResource Line}"

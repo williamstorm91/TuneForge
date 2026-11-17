@@ -226,7 +226,7 @@ public sealed class MapTableView : FrameworkElement
                         ctx.LineTo(new Point(x + 8, y + 1), false, false);
                         ctx.LineTo(new Point(x + 1, y + 8), false, false);
                     }
-                    dc.DrawGeometry(Brushes.Crimson, null, g);
+                    dc.DrawGeometry(Theme.Status(BadgeKind.Bad), null, g);
                 }
             }
         }

@@ -271,7 +271,7 @@ public sealed class HexView : Control
                         ctx.LineTo(new Point(cell.Right - 7, cell.Top), false, false);
                         ctx.LineTo(new Point(cell.Right, cell.Top + 7), false, false);
                     }
-                    dc.DrawGeometry(Brushes.DarkOrange, null, g);
+                    dc.DrawGeometry(Theme.Status(BadgeKind.Error), null, g);
                 }
                 bool isCursor = o == Cursor_;
                 if (isCursor && IsKeyboardFocused) dc.DrawRectangle(null, cursorPen, cell);
