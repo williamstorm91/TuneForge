@@ -75,6 +75,7 @@
                     <MenuItem Header="Map database: apply to a _folder…" Click="BulkMapDatabase_Click" />
                     <MenuItem Header="Map database: _rules editor…" Click="MapDatabaseEditor_Click" />
                     <MenuItem Header="Export all maps as a WinOLS map list (.csv)…" Click="ExportWinOlsCsv_Click" />
+                    <MenuItem Header="Export all maps as TunerPro _XDF…" Click="ExportXdf_Click" />
                     <Separator />
                     <MenuItem Header="Change _report (HTML)…" Click="ReportHtml_Click" />
                     <MenuItem Header="Copy change report as _text" Click="ReportText_Click" />

@@ -43,6 +43,7 @@ switch (command)
     case "csv": return CsvCommand(path, limit);
     case "mapdb": return MapDbCommand(path, rest, ValueOf("--out"), ValueOf("--anchor"), ValueOf("--against"), ValueOf("--name"), limit);
     case "script": return ScriptCommand(path, rest.FirstOrDefault(), ValueOf("--write-rom"), Has("--dry-run"), Has("--continue"));
+    case "xdf": return XdfCommand(rest, path, ValueOf("--out"));
     case "identify": return IdentifyCommand(path);
     case "scan": return ScanCommand(path, ValueOf("--db"), ValueOf("--out"), Has("--flat"), Has("--all"));
     default: Usage(); return 2;
@@ -67,6 +68,8 @@ void Usage()
           mapdb apply <rom> db.mapdb [--against <defs>] [--limit N]
           mapdb bulk <folder> db.mapdb --out <dir> [--combined]
                                          apply a database to every read in a folder, writing a map list per file
+          xdf <defs> --out file.xdf [--rom rom.bin]
+                                         write definitions (.kp/.a2l/.dam/.csv) as a TunerPro XDF
           identify <file>                what ECU is this? family, part numbers, software strings
           scan <folder> [--db x.mapdb] [--out report.csv] [--flat] [--all]
                                          identify every ECU read in a folder; with --db, say which it already knows;
@@ -366,6 +369,45 @@ int DamosCommand(string damosPath, string? romPath, bool little, int limit)
                           (checkedCells > 0 ? $" ({100.0 * inRange / checkedCells:F1}%)" : ""));
     }
     return 0;
+}
+
+int XdfCommand(List<string> rest, string defs, string? outPath)
+{
+    if (outPath == null) { Usage(); return 2; }
+    // The length only validates addresses; the real ROM is used when given, because an A2L's addresses are rebased
+    // against it. Without one, 16 MB leaves room for any ECU read and filters nothing.
+    var image = ValueOf("--rom") is { } romPath
+        ? new BinaryImage(FirmwareFile.Load(romPath).Data)
+        : new BinaryImage(new byte[0x01000000]);
+    List<MapDefinition> maps;
+    try { maps = LoadDefinitions(defs, image); }
+    catch (Exception ex) when (ex is FormatException or IOException or InvalidDataException)
+    {
+        Console.Error.WriteLine($"{Path.GetFileName(defs)}: {ex.Message}");
+        return 1;
+    }
+    try
+    {
+        TuneForge.Core.Import.XdfExporter.Save(outPath, maps,
+            new TuneForge.Core.Import.XdfExporter.Options { Title = Path.GetFileNameWithoutExtension(defs) });
+    }
+    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+    {
+        Console.Error.WriteLine($"{outPath}: {ex.Message}");
+        return 1;
+    }
+
+    // say what was written by reading it back, because a round trip is the only check available without TunerPro
+    var back = TuneForge.Core.Import.XdfImporter.Load(outPath);
+    var byName = maps.GroupBy(m => m.Name).ToDictionary(g => g.Key, g => g.First());
+    int sameAddress = back.Maps.Count(m => byName.TryGetValue(m.Name, out var k) && k.Address == m.Address);
+    Console.WriteLine($"{Path.GetFileName(defs)}: {maps.Count} definition(s) -> {outPath}");
+    Console.WriteLine($"  read back: {back.Maps.Count} definition(s), {sameAddress} at the same address" +
+                      (back.Warnings.Count > 0 ? $", {back.Warnings.Count} warning(s)" : ""));
+    foreach (var w in back.Warnings.Take(limitOf())) Console.WriteLine($"  ! {w}");
+    return sameAddress == maps.Count ? 0 : 1;
+
+    int limitOf() => 5;
 }
 
 int IdentifyCommand(string path)

@@ -169,6 +169,10 @@ dotnet run --project tools/TuneForge.LicenseTool -- issue --key ../licensing-key
 - **`tf-inspect`** (the verification CLI in `tools/`) gained `dam`, `layout`, `kp` and `csv`: both check a description against a ROM,
   and `dam` scores big- and little-endian reading by how many values land inside the limits the file states.
 
+- **XDF export as well as import.** Export all maps as TunerPro XDF. Linear scalings become a MATH equation, folders
+  become categories, inline axes carry their addresses; a non-linear scaling is written raw rather than as an invented
+  formula. Verified by round trip — the reference pack's 4,266 definitions all read back at the same address. See
+  [docs/xdf.md](docs/xdf.md).
 - **Daily editing:** F3 repeats the last change (set, add, percent, multiply) on the new selection, and a "only maps
   that differ" tick above the map list narrows it to what a tune actually touched.
 - **A map database over a whole folder.** Learn definitions once from a `.kp`/`.a2l`/`.dam`/map list, then

@@ -940,6 +940,47 @@ public partial class MainWindow : Window
         }), Path.GetFileName(dlg.FileName));
     }
 
+    /// <summary>
+    /// Writes the project's definitions as a TunerPro XDF, so they can be shared with people who use that tool. The file
+    /// is read back with the importer before the summary, because a round trip is the only check available here.
+    /// </summary>
+    private void ExportXdf_Click(object sender, RoutedEventArgs e)
+    {
+        if (_project == null) return;
+        if (_project.Maps.Count == 0)
+        {
+            MessageBox.Show(this, "This project has no map definitions yet.", "Export", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+        var dlg = new SaveFileDialog
+        {
+            Filter = "TunerPro definition (*.xdf)|*.xdf",
+            FileName = SafeName(_project.Name) + ".xdf",
+        };
+        if (dlg.ShowDialog(this) != true) return;
+        try
+        {
+            XdfExporter.Save(dlg.FileName, _project.Maps, new XdfExporter.Options
+            {
+                Title = _project.Name,
+                Description = _project.Info.EcuName + " " + _project.Info.SoftwareNumber,
+            });
+            var back = XdfImporter.Load(dlg.FileName);
+            var byName = _project.Maps.GroupBy(m => m.Name).ToDictionary(g => g.Key, g => g.First());
+            int same = back.Maps.Count(m => byName.TryGetValue(m.Name, out var k) && k.Address == m.Address);
+            MessageBox.Show(this,
+                $"{_project.Maps.Count} definition(s) written to {Path.GetFileName(dlg.FileName)}." + Environment.NewLine +
+                $"Read back: {back.Maps.Count} definition(s), {same} at the same address." +
+                (back.Warnings.Count > 0 ? Environment.NewLine + back.Warnings.Count + " warning(s)." : ""),
+                "Export XDF", MessageBoxButton.OK, MessageBoxImage.Information);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or FormatException)
+        {
+            MessageBox.Show(this, "Could not write the XDF:" + Environment.NewLine + ex.Message,
+                "Export XDF", MessageBoxButton.OK, MessageBoxImage.Error);
+        }
+    }
+
     private void ExportWinOlsCsv_Click(object sender, RoutedEventArgs e)
     {
         if (_project == null) return;
