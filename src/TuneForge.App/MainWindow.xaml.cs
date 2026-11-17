@@ -1066,6 +1066,17 @@ public partial class MainWindow : Window
     }
 
     /// <summary>
+    /// Opens the rule editor: the database's rules, their fields, and a per-rule preview against this original.
+    /// </summary>
+    private void MapDatabaseEditor_Click(object sender, RoutedEventArgs e)
+    {
+        if (_project == null) return;
+        var window = new Dialogs.MapDatabaseWindow(_project.Original.Image) { Owner = this };
+        window.ShowDialog();
+        if (window.Changed && window.Database.Rules.Count > 0) _dirty = true;
+    }
+
+    /// <summary>
     /// Applies a database to every ECU read in a folder and writes a WinOLS map list per recognised file: a folder of
     /// originals in, a folder of named definition sets out, and the files it does not know listed rather than labelled.
     /// </summary>

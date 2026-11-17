@@ -73,6 +73,7 @@
                     <MenuItem Header="Map database: _learn from this project…" Click="LearnMapDatabase_Click" />
                     <MenuItem Header="Map database: _apply to this original…" Click="ApplyMapDatabase_Click" />
                     <MenuItem Header="Map database: apply to a _folder…" Click="BulkMapDatabase_Click" />
+                    <MenuItem Header="Map database: _rules editor…" Click="MapDatabaseEditor_Click" />
                     <MenuItem Header="Export all maps as a WinOLS map list (.csv)…" Click="ExportWinOlsCsv_Click" />
                     <Separator />
                     <MenuItem Header="Change _report (HTML)…" Click="ReportHtml_Click" />

@@ -167,6 +167,28 @@ public class MapDatabaseTests
     }
 
     [Fact]
+    public void ASingleRuleCanBePreviewedBeforeTheWholeDatabaseIsApplied()
+    {
+        var rom = Rom();
+        var db = MapDatabase.Learn(Definitions(), rom, Software);
+
+        // the editor previews one rule at a time, and must agree with what a full apply does
+        foreach (var rule in db.Rules)
+        {
+            var preview = db.ApplyRule(rule, rom);
+            Assert.NotNull(preview);
+            Assert.Equal(RuleMatchKind.Position, preview!.Kind);
+        }
+        var full = db.Apply(rom);
+        Assert.Equal(full.Matches.Select(m => m.Map.Address).Order(), db.Rules.Select(r => db.ApplyRule(r, rom)!.Map.Address).Order());
+
+        // a rule whose anchor is not in the image previews as no match, which is what the editor shows
+        var other = Rom();
+        other.WriteBytes(0x100, Encoding.Latin1.GetBytes(new string('Z', Software.Length)));
+        Assert.All(db.Rules, r => Assert.Null(db.ApplyRule(r, other)));
+    }
+
+    [Fact]
     public void AFileThatIsNotADatabaseIsRefusedByName()
     {
         Assert.Throws<FormatException>(() => MapDatabase.Parse("{\"format\":\"something-else\"}"));

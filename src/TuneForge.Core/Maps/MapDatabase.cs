@@ -275,7 +275,6 @@ public sealed class MapDatabase
         var matches = new List<RuleMatch>();
         var warnings = new List<string>();
         var taken = new HashSet<int>();
-        byte[] rom = image.ToArray();
         var pool = candidates ?? (positionOnly ? [] : [.. MapFinder.Find(image).Select(f => f.Map)]);
         var byShape = pool
             .GroupBy(c => (c.CellType, c.Endianness, c.Columns, c.Rows))
@@ -283,44 +282,55 @@ public sealed class MapDatabase
 
         foreach (var rule in Rules)
         {
-            if (rule.Anchors.Count > 0 && !AnchorsPresent(rule, rom, null, null, out _)) continue;
-
-            RuleMatch? hit = null;
-            if (rule.AddressDelta is { } delta && rule.PrimaryAnchor.Length > 0)
-            {
-                foreach (int at in Occurrences(rom, Encoding.Latin1.GetBytes(rule.PrimaryAnchor)))
-                {
-                    int address = at + Encoding.Latin1.GetByteCount(rule.PrimaryAnchor) + delta;
-                    if (!Fits(image, rule, address)) continue;
-                    // A position match is already strong evidence - the software string is present and the recorded
-                    // distance lands on data of the right shape - so the value range only has to be plausible, not
-                    // within a narrow margin: a tuned image must still be recognised.
-                    if (!ValuesPlausible(image, rule, address, slackFactor: 1.0)) continue;
-                    hit = new RuleMatch(Def(rule, address), rule, RuleMatchKind.Position, 100,
-                        $"anchor '{Shorten(rule.PrimaryAnchor)}' {delta:+#;-#;0} bytes, data matches shape and range");
-                    break;
-                }
-            }
-
-            if (hit == null && !positionOnly)
-            {
-                hit = SearchByShape(image, rule, taken, shapeMinScore, byShape);
-                if (hit != null) warnings.Add($"{rule.MapName}: matched by shape at 0x{hit.Map.Address:X}, not by position - check it before editing.");
-            }
-
+            var hit = ApplyRule(rule, image, positionOnly, shapeMinScore, byShape);
             if (hit == null) continue;
             if (!taken.Add(hit.Map.Address))
             {
                 warnings.Add($"{rule.MapName}: 0x{hit.Map.Address:X} is already claimed by another rule; this one was dropped.");
                 continue;
             }
+            if (hit.Kind == RuleMatchKind.Shape)
+                warnings.Add($"{rule.MapName}: matched by shape at 0x{hit.Map.Address:X}, not by position - check it before editing.");
             matches.Add(hit);
         }
         return new MapDatabaseResult(matches, warnings);
     }
 
-    private RuleMatch? SearchByShape(BinaryImage image, MapRule rule, HashSet<int> taken, double minScore,
-        Dictionary<(CellType, Endianness, int, int), List<MapDefinition>> byShape)
+    /// <summary>
+    /// Applies one rule, which is what the editor previews: the same code decides whether the rule fires, so what the
+    /// preview shows is what a run over the whole file will do.
+    /// </summary>
+    public RuleMatch? ApplyRule(MapRule rule, BinaryImage image, bool positionOnly = false, double shapeMinScore = 0.5,
+        IReadOnlyDictionary<(CellType, Endianness, int, int), List<MapDefinition>>? shapePool = null)
+    {
+        byte[] rom = image.ToArray();
+        if (rule.Anchors.Count > 0 && !AnchorsPresent(rule, rom, null, null, out _)) return null;
+
+        if (rule.AddressDelta is { } delta && rule.PrimaryAnchor.Length > 0)
+        {
+            foreach (int at in Occurrences(rom, Encoding.Latin1.GetBytes(rule.PrimaryAnchor)))
+            {
+                int address = at + Encoding.Latin1.GetByteCount(rule.PrimaryAnchor) + delta;
+                if (!Fits(image, rule, address)) continue;
+                // A position match is already strong evidence - the software string is present and the recorded distance
+                // lands on data of the right shape - so the value range only has to be plausible, not within a narrow
+                // margin: a tuned image must still be recognised.
+                if (!ValuesPlausible(image, rule, address, slackFactor: 1.0)) continue;
+                return new RuleMatch(Def(rule, address), rule, RuleMatchKind.Position, 100,
+                    $"anchor '{Shorten(rule.PrimaryAnchor)}' {delta:+#;-#;0} bytes, data matches shape and range");
+            }
+        }
+
+        if (positionOnly) return null;
+        var pool = shapePool ?? MapFinder.Find(image)
+            .Select(f => f.Map)
+            .GroupBy(c => (c.CellType, c.Endianness, c.Columns, c.Rows))
+            .ToDictionary(g => g.Key, g => g.OrderBy(c => c.Address).ToList());
+        return SearchByShape(image, rule, new HashSet<int>(), shapeMinScore, pool);
+    }
+
+    private RuleMatch? SearchByShape(BinaryImage image, MapRule rule, IReadOnlySet<int> taken, double minScore,
+        IReadOnlyDictionary<(CellType, Endianness, int, int), List<MapDefinition>> byShape)
     {
         if (rule.Columns * rule.Rows <= 0) return null;
         if (!byShape.TryGetValue((rule.CellType, rule.Endianness, rule.Columns, rule.Rows), out var candidates)) return null;

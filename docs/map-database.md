@@ -145,3 +145,18 @@ On the reference data, a folder holding the ME7 reference ROM and a Siemens MS43
   cb.bin          4266 map(s)  4266 by position, 0 by shape
   ms43.bin           0 map(s)  not this database: the anchor is absent
 ```
+
+## The rule editor
+
+```
+Map database: rules editor…      (Export & import menu)
+```
+
+The list on the left, the selected rule's fields on the right (name, folder, unit, shape, factor, offset, address delta,
+raw bounds), and **Preview on this original**: every rule is run against the open file and the list says, per rule,
+whether it fired and where — `0x01C08E  Position  score 100`, or `no match - anchor or data wrong for this file`.
+Rules that fail are shown failing; they are the ones worth fixing.
+
+The preview calls the same `MapDatabase.ApplyRule` that a full apply and the bulk run use, and a test asserts the two
+agree, so the editor cannot drift from the engine. What it does not do yet is edit *anchors* or add conditions beyond the
+raw range; a rule's anchor comes from the database, which is set when the database is learned.
