@@ -169,6 +169,9 @@ dotnet run --project tools/TuneForge.LicenseTool -- issue --key ../licensing-key
 - **`tf-inspect`** (the verification CLI in `tools/`) gained `dam`, `layout`, `kp` and `csv`: both check a description against a ROM,
   and `dam` scores big- and little-endian reading by how many values land inside the limits the file states.
 
+- **Project properties as a file.** Export & import › Export project properties writes the vehicle, ECU numbers, customer
+  and notes as a small JSON file; importing shows exactly what it would change and leaves fields the file does not mention
+  alone. A workshop that does twenty of one engine fills it in once.
 - **A2L export.** Export all maps as an A2L (ASAM MCD-2 MC): one record layout per cell type, `LINEAR` conversions, shared
   `AXIS_PTS` for axes stored in the binary, and `FIX_AXIS_PAR_LIST` for fixed axes. Verified by round trip — 4,266
   definitions from the reference pack all read back at the same address. Non-linear scalings are written raw rather than

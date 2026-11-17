@@ -990,6 +990,68 @@ public partial class MainWindow : Window
         }
     }
 
+    /// <summary>
+    /// Writes the project's descriptive properties - vehicle, ECU numbers, customer, notes - as a small JSON file that
+    /// can be filled in once and reused. No ROM, no maps: safe to email and to keep in a customer's folder.
+    /// </summary>
+    private void ExportProperties_Click(object sender, RoutedEventArgs e)
+    {
+        if (_project == null) return;
+        var dlg = new SaveFileDialog
+        {
+            Filter = "TuneForge properties (*.json)|*.json",
+            FileName = SafeName(_project.Name) + "-properties.json",
+        };
+        if (dlg.ShowDialog(this) != true) return;
+        try
+        {
+            ProjectPropertiesFile.From(_project.Info, Path.GetFileName(_path ?? _project.Name)).Save(dlg.FileName);
+            StatusText.Text = "Project properties exported to " + Path.GetFileName(dlg.FileName) + ".";
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            MessageBox.Show(this, "Could not write the file:" + Environment.NewLine + ex.Message,
+                "Export properties", MessageBoxButton.OK, MessageBoxImage.Error);
+        }
+    }
+
+    /// <summary>
+    /// Applies a properties file to this project, after showing what it would change. Empty fields in the file leave the
+    /// project's own values alone, so a file of just an ECU name is a valid way to set one field.
+    /// </summary>
+    private void ImportProperties_Click(object sender, RoutedEventArgs e)
+    {
+        if (_project == null) return;
+        var dlg = new OpenFileDialog { Filter = "TuneForge properties (*.json)|*.json" };
+        if (dlg.ShowDialog(this) != true) return;
+        ProjectPropertiesFile file;
+        try { file = ProjectPropertiesFile.Load(dlg.FileName); }
+        catch (Exception ex) when (ex is IOException or FormatException)
+        {
+            MessageBox.Show(this, "Could not read the file:" + Environment.NewLine + ex.Message,
+                "Import properties", MessageBoxButton.OK, MessageBoxImage.Error);
+            return;
+        }
+
+        var differences = file.Differences(_project.Info);
+        if (differences.Count == 0)
+        {
+            MessageBox.Show(this, "Nothing to change: the project already matches this file.", "Import properties",
+                MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+        string list = string.Join(Environment.NewLine, differences.Take(12));
+        if (differences.Count > 12) list += Environment.NewLine + $"… and {differences.Count - 12} more";
+        if (MessageBox.Show(this, "Apply these properties?" + Environment.NewLine + Environment.NewLine + list,
+                "Import properties", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
+
+        RecordDefinitions("Import project properties", () => file.ApplyTo(_project.Info));
+        FillInfoForm();
+        _dirty = true;
+        UpdateTitle();
+        StatusText.Text = $"{differences.Count} property change(s) applied.";
+    }
+
     private void ExportXdf_Click(object sender, RoutedEventArgs e)
     {
         if (_project == null) return;
