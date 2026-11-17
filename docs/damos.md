@@ -69,8 +69,10 @@ score is the right one; the numbers make that decision visible instead of silent
 
 ## Using it in the editor
 
-`File → Import → DAMOS…` adds the records to the current project as maps with their scaling, units, limits, axis
-signals and function folders, so they appear in the browser like hand-made definitions.
+`Maps › Map import: Bosch DAMOS text (.dam)…` adds the records to the current project as maps with their scaling,
+units, limits, axis signals and function folders, so they appear in the browser like hand-made definitions. Records that
+already exist (same address and name) and records that do not fit the image are counted and reported, not silently
+dropped.
 
 ## Where it stops
 
