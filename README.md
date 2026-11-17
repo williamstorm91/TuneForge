@@ -169,6 +169,14 @@ dotnet run --project tools/TuneForge.LicenseTool -- issue --key ../licensing-key
 - **`tf-inspect`** (the verification CLI in `tools/`) gained `dam`, `layout`, `kp` and `csv`: both check a description against a ROM,
   and `dam` scores big- and little-endian reading by how many values land inside the limits the file states.
 
+## Where this stands against WinOLS 5
+
+[docs/winols5-parity.md](docs/winols5-parity.md) checks every feature WinOLS 5.94 documents in its (free) 326-page manual
+against what is actually in this repository, row by row, with what is missing and in what order it is worth building. The
+biggest gap is the WinOLS map database - rules learned from existing definitions and applied to unknown ROMs - and it is
+the next major feature. Hardware programmers (BDM/BSL/EPROM/simulator), online checksum lookup and project obfuscation
+are deliberately out of scope.
+
 ## Roadmap (not built yet)
 1. Built-in presets for specific ECU families, made and verified from real customer originals (the detector plus "Save as preset" is the workflow for building them)
 2. Code signing certificate for the exe and MSI (stops SmartScreen warnings), online activation and licence revocation
