@@ -29,9 +29,65 @@ public static class Formula
 
     /// <summary>
     /// Solves f(x) = y for x, assuming f is monotonic around the answer: brackets the root by widening an interval,
-    /// then bisects. Returns NaN if no bracket is found.
+    /// then bisects. A bracket that spans a pole (1/x and friends) changes sign without crossing the answer, so a
+    /// result is only returned when it reproduces y; otherwise a scan over magnitudes is tried and NaN returned if
+    /// nothing does.
     /// </summary>
     public static double Solve(Func<double, double> f, double y)
+    {
+        double r = Widen(f, y);
+        if (IsRoot(f, r, y)) return r;
+        // A pole inside the first bracket gives a plausible-looking but wrong answer, so scan for a root that holds.
+        double previous = 0, previousValue = f(0);
+        foreach (double magnitude in ScanPoints())
+        {
+            double value = f(magnitude);
+            if (!double.IsFinite(value)) { previous = magnitude; previousValue = value; continue; }
+            if (value == y) return magnitude;
+            if (double.IsFinite(previousValue) && (value - y < 0) != (previousValue - y < 0))
+            {
+                r = Bisect(f, previous, magnitude, y);
+                if (IsRoot(f, r, y)) return r;
+            }
+            previous = magnitude;
+            previousValue = value;
+        }
+        return double.NaN;
+    }
+
+    /// <summary>Sample magnitudes on both sides of zero, dense enough that every monotonic branch is bracketed.</summary>
+    private static IEnumerable<double> ScanPoints()
+    {
+        foreach (double sign in new[] { 1.0, -1.0 })
+        {
+            for (int k = -9; k <= 12; k++)
+            {
+                yield return sign * Math.Pow(10, k);
+                yield return sign * 3 * Math.Pow(10, k);
+            }
+        }
+        yield return 0;
+    }
+
+    private static bool IsRoot(Func<double, double> f, double x, double y)
+    {
+        double value = f(x);
+        return double.IsFinite(value) && Math.Abs(value - y) <= 1e-7 * Math.Max(1, Math.Abs(y));
+    }
+
+    private static double Bisect(Func<double, double> f, double lo, double hi, double y)
+    {
+        double flo = f(lo) - y;
+        for (int i = 0; i < 200 && hi - lo > 1e-13 * Math.Max(1, Math.Abs(lo)); i++)
+        {
+            double mid = (lo + hi) / 2, fm = f(mid) - y;
+            if (fm == 0) return mid;
+            if ((fm < 0) == (flo < 0)) { lo = mid; flo = fm; } else hi = mid;
+        }
+        return (lo + hi) / 2;
+    }
+
+    private static double Widen(Func<double, double> f, double y)
     {
         double lo = -1, hi = 1;
         double flo = f(lo) - y, fhi = f(hi) - y;

@@ -26,10 +26,12 @@ switch (command)
     case "a2l": return A2l(path, rest.FirstOrDefault(), limit);
     case "maps": return FindMaps(path, limit, ValueOf("--a2l"));
     case "layout": return LayoutCommand(path, rest.FirstOrDefault(), ValueOf("--write"));
+    case "dam": return DamosCommand(path, ValueOf("--rom"), Has("--little"), limit);
     default: Usage(); return 2;
 }
 
 string? ValueOf(string name) => args.SkipWhile(a => a != name).Skip(1).FirstOrDefault();
+bool Has(string flag) => args.Contains(flag);
 
 void Usage()
 {
@@ -40,6 +42,8 @@ void Usage()
           checksums <file> [--no-modules] find checksum blocks and verify them against the file
           a2l <file.a2l> [rom] [--limit N] import an A2L (optionally against the ROM) and report
           maps <rom> [--limit N] [--a2l F]  map finder; with --a2l, score hits against known maps
+          dam <file.dam> [--rom rom.bin] [--little] [--limit N]
+                                         import a DAMOS file; with --rom, check it against the image and pick a byte order
           layout <rom> <file.ini|.tfchk> [--write out.tfchk]
                                          build/load a checksum layout and verify it against the ROM
 
@@ -185,6 +189,52 @@ int FindMaps(string file, int limit, string? a2lPath)
         Console.WriteLine($"Against {known.Count} curves/maps from {Path.GetFileName(a2lPath)}:");
         Console.WriteLine($"  {found.Count} hits: {exact} at exactly a known address, {near} within 64 bytes, {shape} with a matching size");
         Console.WriteLine($"  precision: {100.0 * shape / Math.Max(1, found.Count):0.0}% of hits are a known map of the same shape");
+    }
+    return 0;
+}
+
+int DamosCommand(string damosPath, string? romPath, bool little, int limit)
+{
+    var options = new DamosReader.Options { ByteOrder = little ? Endianness.Little : Endianness.Big };
+    if (romPath != null) options.ImageLength = (int)new FileInfo(romPath).Length;
+    var result = DamosReader.Load(damosPath, options);
+    Console.WriteLine($"{Path.GetFileName(damosPath)}: {options.Project} {options.Version} {options.Ecu} {options.PartNumber}");
+    Console.WriteLine($"  {result.Maps.Count:N0} maps, {result.Warnings.Count} warnings");
+    foreach (var g in result.Maps.GroupBy(m => m.Kind).OrderBy(g => g.Key))
+        Console.WriteLine($"  {g.Key,-6} {g.Count(),6:N0}");
+    foreach (var w in result.Warnings.Take(6)) Console.WriteLine($"  ! {w}");
+
+    if (result.Maps.Count > 0)
+    {
+        var withFolder = result.Maps.Count(m => m.Folder.Length > 0);
+        var named = result.Maps.Count(m => m.XAxis.Name is not ("X" or "Index"));
+        Console.WriteLine($"  {withFolder:N0} in a function (folder), {named:N0} with a named axis");
+        foreach (var m in result.Maps.Take(limit))
+            Console.WriteLine($"    0x{m.Address:X6} {m.Columns,2}x{m.Rows,-2} {m.CellType,-6} {m.Unit,-8} {m.Name,-16} " +
+                              (m.Folder.Length > 0 ? m.Folder : m.Description));
+    }
+    if (romPath == null) return 0;
+
+    var image = new BinaryImage(FirmwareFile.Load(romPath).Data);
+    int inside = result.Maps.Count(m => m.EndAddress <= image.Length);
+    Console.WriteLine($"ROM {Path.GetFileName(romPath)}: {image.Length:N0} bytes; {inside:N0} of {result.Maps.Count:N0} maps fit.");
+    // Byte order is not stored in DAMOS; the one that keeps values inside the stated limits is the right one.
+    foreach (var order in new[] { Endianness.Big, Endianness.Little })
+    {
+        int checkedCells = 0, inRange = 0;
+        foreach (var m in result.Maps)
+        {
+            if (m.EndAddress > image.Length || m.Min is not { } lo || m.Max is not { } hi) continue;
+            for (int i = 0; i < m.CellCount && checkedCells < 400000; i++)
+            {
+                double raw = image.ReadRaw(m.Address + i * m.CellType.Size(), m.CellType, order);
+                double physical = m.Scaling.ToPhysical(raw);
+                checkedCells++;
+                if (physical >= lo - 1e-6 && physical <= hi + 1e-6) inRange++;
+            }
+        }
+        Console.WriteLine($"  {order,-6} byte order: {inRange:N0} of {checkedCells:N0} cells inside their stated limits" +
+                          (checkedCells > 0 ? $" ({100.0 * inRange / checkedCells:F1}%)" : ""));
     }
     return 0;
 }
