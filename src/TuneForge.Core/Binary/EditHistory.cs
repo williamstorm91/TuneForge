@@ -12,6 +12,7 @@ public sealed class EditHistory
     {
         public string Name { get; } = name;
         public List<Change> Changes { get; } = [];
+        public long Seq { get; set; }
     }
 
     private readonly BinaryImage _image;
@@ -20,11 +21,28 @@ public sealed class EditHistory
     private Step? _open;
     private int _depth;
 
-    public EditHistory(BinaryImage image, int limit = 1000)
+    public EditHistory(BinaryImage image, int limit = 1000, UndoClock? clock = null)
     {
         _image = image;
         Limit = limit;
+        Clock = clock ?? new UndoClock();
         image.History = this;
+    }
+
+    /// <summary>Orders steps against other histories that share the clock (e.g. map-definition edits).</summary>
+    public UndoClock Clock { get; }
+
+    /// <summary>Sequence number of the step <see cref="Undo"/> would revert, or null.</summary>
+    public long? UndoSeq => _undo.Last?.Value.Seq;
+
+    /// <summary>Sequence number of the step <see cref="Redo"/> would reapply, or null.</summary>
+    public long? RedoSeq => _redo.TryPeek(out var s) ? s.Seq : null;
+
+    public void ClearRedo()
+    {
+        if (_redo.Count == 0) return;
+        _redo.Clear();
+        Changed?.Invoke();
     }
 
     public int Limit { get; }
@@ -67,9 +85,11 @@ public sealed class EditHistory
 
     private void Push(Step step)
     {
+        step.Seq = Clock.Next();
         _undo.AddLast(step);
         while (_undo.Count > Limit) _undo.RemoveFirst();
         _redo.Clear();
+        Clock.Raise(this);
         Changed?.Invoke();
     }
 
