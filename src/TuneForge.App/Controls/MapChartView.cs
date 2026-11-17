@@ -28,11 +28,11 @@ public sealed class MapChartView : FrameworkElement
 
     protected override void OnRender(DrawingContext dc)
     {
-        dc.DrawRectangle(Brushes.White, null, new Rect(RenderSize));
+        dc.DrawRectangle(Theme.Paper, null, new Rect(RenderSize));
         double dpi = VisualTreeHelper.GetDpi(this).PixelsPerDip;
         if (_acc == null || !_acc.IsInImage || ActualWidth < 50 || ActualHeight < 50)
         {
-            dc.DrawText(Text.Format(_acc == null ? "Select a map." : "Map lies outside the binary.", Text.Ui, 13, Brushes.Gray, dpi), new Point(10, 10));
+            dc.DrawText(Text.Format(_acc == null ? "Select a map." : "Map lies outside the binary.", Text.Ui, 13, Theme.InkMuted, dpi), new Point(10, 10));
             return;
         }
         var v = _acc.ReadAll();
@@ -57,20 +57,20 @@ public sealed class MapChartView : FrameworkElement
         if (xMax == xMin) xMax = xMin + 1;
         var plot = new Rect(60, 20, Math.Max(10, ActualWidth - 170), ActualHeight - 60);
         Point P(double x, double y) => new(plot.Left + (x - xMin) / (xMax - xMin) * plot.Width, plot.Bottom - (y - yMin) / (yMax - yMin) * plot.Height);
-        var grid = new Pen(Brushes.Gainsboro, 1);
+        var grid = new Pen(Theme.GridLine, 1);
         for (int k = 0; k <= 4; k++)
         {
             double yy = yMin + (yMax - yMin) * k / 4;
             var p = P(xMin, yy);
             dc.DrawLine(grid, p, new Point(plot.Right, p.Y));
-            var ft = Text.Format(Text.Number(yy), Text.Mono, 11, Brushes.Gray, dpi);
+            var ft = Text.Format(Text.Number(yy), Text.Mono, 11, Theme.InkMuted, dpi);
             dc.DrawText(ft, new Point(plot.Left - ft.Width - 6, p.Y - ft.Height / 2));
         }
         for (int c = 0; c < cols; c++)
         {
             if (cols > 20 && c % (cols / 12 + 1) != 0) continue;
             var p = P(xs[c], yMin);
-            var ft = Text.Format(Text.Number(xs[c]), Text.Mono, 11, Brushes.Gray, dpi);
+            var ft = Text.Format(Text.Number(xs[c]), Text.Mono, 11, Theme.InkMuted, dpi);
             dc.DrawText(ft, new Point(p.X - ft.Width / 2, plot.Bottom + 4));
         }
         for (int r = 0; r < rows; r++)
@@ -82,7 +82,7 @@ public sealed class MapChartView : FrameworkElement
             var end = P(xs[cols - 1], v[r, cols - 1]);
             dc.DrawText(Text.Format(Text.Number(ys[r]), Text.Mono, 10, new SolidColorBrush(color), dpi), new Point(plot.Right + 6, end.Y - 6));
         }
-        dc.DrawText(Text.Format($"one line per row (Y axis values on the right){(o != null ? ", dashed = comparison" : "")}", Text.Ui, 11, Brushes.Gray, dpi), new Point(plot.Left, 2));
+        dc.DrawText(Text.Format($"one line per row (Y axis values on the right){(o != null ? ", dashed = comparison" : "")}", Text.Ui, 11, Theme.InkMuted, dpi), new Point(plot.Left, 2));
     }
 
     private void DrawCurve(DrawingContext dc, double[,] v, double[,]? o, double dpi)
@@ -100,24 +100,24 @@ public sealed class MapChartView : FrameworkElement
         var plot = new Rect(60, 20, ActualWidth - 80, ActualHeight - 60);
         Point P(double x, double y) => new(plot.Left + (x - xMin) / (xMax - xMin) * plot.Width, plot.Bottom - (y - yMin) / (yMax - yMin) * plot.Height);
 
-        var axisPen = new Pen(Brushes.LightGray, 1);
+        var axisPen = new Pen(Theme.GridLine, 1);
         for (int k = 0; k <= 4; k++)
         {
             double yy = yMin + (yMax - yMin) * k / 4;
             var p = P(xMin, yy);
             dc.DrawLine(axisPen, p, new Point(plot.Right, p.Y));
-            var ft = Text.Format(Text.Number(yy), Text.Mono, 11, Brushes.Gray, dpi);
+            var ft = Text.Format(Text.Number(yy), Text.Mono, 11, Theme.InkMuted, dpi);
             dc.DrawText(ft, new Point(plot.Left - ft.Width - 6, p.Y - ft.Height / 2));
         }
         for (int i = 0; i < n; i++)
         {
             var p = P(xs[i], yMin);
-            var ft = Text.Format(Text.Number(xs[i]), Text.Mono, 11, Brushes.Gray, dpi);
+            var ft = Text.Format(Text.Number(xs[i]), Text.Mono, 11, Theme.InkMuted, dpi);
             if (n <= 24 || i % (n / 12 + 1) == 0) dc.DrawText(ft, new Point(p.X - ft.Width / 2, plot.Bottom + 4));
         }
-        if (os != null) DrawPolyline(dc, Enumerable.Range(0, n).Select(i => P(xs[i], os[i])), new Pen(Brushes.Silver, 2) { DashStyle = DashStyles.Dash });
-        DrawPolyline(dc, Enumerable.Range(0, n).Select(i => P(xs[i], ys[i])), new Pen(new SolidColorBrush(Color.FromRgb(0x1D, 0x4E, 0xD8)), 2.5));
-        foreach (int i in Enumerable.Range(0, n)) dc.DrawEllipse(Brushes.White, new Pen(new SolidColorBrush(Color.FromRgb(0x1D, 0x4E, 0xD8)), 2), P(xs[i], ys[i]), 3, 3);
+        if (os != null) DrawPolyline(dc, Enumerable.Range(0, n).Select(i => P(xs[i], os[i])), new Pen(Theme.InkMuted, 2) { DashStyle = DashStyles.Dash });
+        DrawPolyline(dc, Enumerable.Range(0, n).Select(i => P(xs[i], ys[i])), new Pen(Theme.AccentBrush, 2.5));
+        foreach (int i in Enumerable.Range(0, n)) dc.DrawEllipse(Theme.Paper, new Pen(Theme.AccentBrush, 2), P(xs[i], ys[i]), 3, 3);
     }
 
     private static void DrawPolyline(DrawingContext dc, IEnumerable<Point> pts, Pen pen)
@@ -156,7 +156,7 @@ public sealed class MapChartView : FrameworkElement
         }
 
         // floor grid
-        var floorPen = new Pen(new SolidColorBrush(Color.FromRgb(0xE5, 0xE7, 0xEB)), 1);
+        var floorPen = new Pen(Theme.GridLine, 1);
         for (int c = 0; c < cols; c++) dc.DrawLine(floorPen, Project(c, 0, zMin).P, Project(c, rows - 1, zMin).P);
         for (int r = 0; r < rows; r++) dc.DrawLine(floorPen, Project(0, r, zMin).P, Project(cols - 1, r, zMin).P);
 
@@ -170,7 +170,7 @@ public sealed class MapChartView : FrameworkElement
                 double avg = (v[r, c] + v[r, c + 1] + v[r + 1, c + 1] + v[r + 1, c]) / 4;
                 quads.Add(((a.Depth + b.Depth + d.Depth + e.Depth) / 4, [a.P, b.P, d.P, e.P], (avg - zMin) / (zMax - zMin)));
             }
-        var edge = new Pen(new SolidColorBrush(Color.FromArgb(120, 40, 40, 40)), 0.6);
+        var edge = new Pen(Theme.IsDark ? new SolidColorBrush(Color.FromArgb(120, 10, 10, 10)) : new SolidColorBrush(Color.FromArgb(120, 40, 40, 40)), 0.6);
         foreach (var q in quads.OrderBy(q => q.Depth))
         {
             var g = new StreamGeometry();
@@ -185,7 +185,7 @@ public sealed class MapChartView : FrameworkElement
         // ghost of the original as a wire mesh
         if (o != null)
         {
-            var ghost = new Pen(new SolidColorBrush(Color.FromArgb(150, 90, 90, 90)), 0.8) { DashStyle = DashStyles.Dot };
+            var ghost = new Pen(Theme.IsDark ? new SolidColorBrush(Color.FromArgb(170, 200, 200, 200)) : new SolidColorBrush(Color.FromArgb(150, 90, 90, 90)), 0.8) { DashStyle = DashStyles.Dot };
             for (int r = 0; r < rows; r++)
                 for (int c = 0; c < cols - 1; c++)
                     if (o[r, c] != v[r, c] || o[r, c + 1] != v[r, c + 1])
@@ -193,7 +193,7 @@ public sealed class MapChartView : FrameworkElement
         }
 
         string unit = _acc!.Map.Unit;
-        dc.DrawText(Text.Format($"{Text.Number(zMin)} … {Text.Number(zMax)} {unit}    (drag to rotate)", Text.Ui, 12, Brushes.Gray, dpi), new Point(10, 8));
+        dc.DrawText(Text.Format($"{Text.Number(zMin)} … {Text.Number(zMax)} {unit}    (drag to rotate)", Text.Ui, 12, Theme.InkMuted, dpi), new Point(10, 8));
     }
 
     protected override void OnMouseDown(MouseButtonEventArgs e)

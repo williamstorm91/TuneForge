@@ -71,7 +71,7 @@ public sealed class ChecksumWindow : Window
         {
             Text = "Blocks are corrected in list order, so a checksum covering another checksum's stored value must come after it.",
             Margin = new Thickness(10, 8, 10, 4),
-            Foreground = Brushes.DimGray,
+            Foreground = Theme.InkSoft,
         });
         DockPanel.SetDock(dock.Children[1], Dock.Top);
         dock.Children.Add(_list);

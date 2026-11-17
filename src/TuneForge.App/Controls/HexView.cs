@@ -1,4 +1,4 @@
-﻿using System.Globalization;
+using System.Globalization;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
@@ -29,7 +29,7 @@ public sealed class HexView : Control
         FocusVisualStyle = null;
         _children = new VisualCollection(this) { _scroll };
         _scroll.ValueChanged += (_, _) => InvalidateVisual();
-        Background = Brushes.White;
+        Background = Theme.Paper;
         ClipToBounds = true;
         Measure();
     }
@@ -222,8 +222,8 @@ public sealed class HexView : Control
         dc.DrawRectangle(Background, null, new Rect(0, 0, ActualWidth, ActualHeight));
         if (_image == null) return;
         double dpi = VisualTreeHelper.GetDpi(this).PixelsPerDip;
-        var gray = Brushes.Gray;
-        dc.DrawRectangle(new SolidColorBrush(Color.FromRgb(0xF3, 0xF4, 0xF6)), null, new Rect(0, 0, ActualWidth, _lineHeight));
+        var gray = Theme.InkMuted;
+        dc.DrawRectangle(Theme.HeaderBg, null, new Rect(0, 0, ActualWidth, _lineHeight));
         dc.DrawText(Text.Format("Offset", Text.Mono, _fontSize, gray, dpi), new Point(AddrX, 2));
         for (int i = 0; i < ElementsPerRow; i++)
         {
@@ -235,11 +235,11 @@ public sealed class HexView : Control
         var (selStart, selEnd) = Selection;
         var span = _image.Span;
         var origSpan = Original != null ? Original.Span : ReadOnlySpan<byte>.Empty;
-        var diffBrush = new SolidColorBrush(Color.FromRgb(0xFF, 0xD5, 0xD5));
-        var mapBrush = new SolidColorBrush(Color.FromRgb(0xE8, 0xF0, 0xFF));
-        var hiMapBrush = new SolidColorBrush(Color.FromRgb(0xC7, 0xDB, 0xFF));
-        var selBrush = new SolidColorBrush(Color.FromRgb(0x9C, 0xC3, 0xFF));
-        var cursorPen = new Pen(Brushes.Black, 1);
+        var diffBrush = Theme.DiffBg;
+        var mapBrush = Theme.MapBg;
+        var hiMapBrush = Theme.MapHiBg;
+        var selBrush = Theme.SelectionBg;
+        var cursorPen = new Pen(Theme.Ink, 1);
 
         for (int line = 0; line <= VisibleRows && first + line < TotalRows; line++)
         {
@@ -276,7 +276,7 @@ public sealed class HexView : Control
                 bool isCursor = o == Cursor_;
                 if (isCursor && IsKeyboardFocused) dc.DrawRectangle(null, cursorPen, cell);
                 string text = isCursor && _typed.Length > 0 ? _typed.PadLeft(CellChars) : FormatElement(o);
-                dc.DrawText(Text.Format(text, changed ? Text.MonoBold : Text.Mono, _fontSize, changed ? Brushes.DarkRed : Brushes.Black, dpi),
+                dc.DrawText(Text.Format(text, changed ? Text.MonoBold : Text.Mono, _fontSize, changed ? Theme.ChangedText : Theme.Ink, dpi),
                     new Point(HexX + i * CellPitch, y + 1));
             }
             for (int i = 0; i < _bytesPerRow; i++)
@@ -284,7 +284,7 @@ public sealed class HexView : Control
                 int o = rowOffset + i;
                 ascii[i] = o < span.Length && span[o] is >= 32 and < 127 ? (char)span[o] : (o < span.Length ? '.' : ' ');
             }
-            dc.DrawText(Text.Format(new string(ascii), Text.Mono, _fontSize, Brushes.DimGray, dpi), new Point(AsciiX, y + 1));
+            dc.DrawText(Text.Format(new string(ascii), Text.Mono, _fontSize, Theme.InkSoft, dpi), new Point(AsciiX, y + 1));
         }
     }
 

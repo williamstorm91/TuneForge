@@ -11,7 +11,7 @@ public sealed class LicenseWindow : Window
 {
     private readonly LicenseManager _lm;
     private readonly TextBlock _status = new() { FontSize = 16, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap };
-    private readonly TextBlock _detail = new() { Foreground = Brushes.DimGray, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 0) };
+    private readonly TextBlock _detail = new() { Foreground = Theme.InkSoft, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 0) };
     private readonly TextBox _key = new() { AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, Height = 90, FontFamily = new FontFamily("Consolas"), FontSize = 11, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
 
     public LicenseWindow(LicenseManager lm)
@@ -63,9 +63,9 @@ public sealed class LicenseWindow : Window
         _status.Text = _lm.Describe();
         _status.Foreground = _lm.State switch
         {
-            LicenseState.Licensed => Brushes.ForestGreen,
-            LicenseState.Trial => Brushes.DarkGoldenrod,
-            _ => Brushes.Crimson,
+            LicenseState.Licensed => Theme.Status(BadgeKind.Good),
+            LicenseState.Trial => Theme.Status(BadgeKind.Warning),
+            _ => Theme.Status(BadgeKind.Bad),
         };
         _detail.Text = _lm.State switch
         {

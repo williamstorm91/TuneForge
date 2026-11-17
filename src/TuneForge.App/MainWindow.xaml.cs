@@ -30,7 +30,7 @@ public partial class MainWindow : Window
 
     public sealed class MapRow(MapDefinition map) : INotifyPropertyChanged
     {
-        private Brush _brush = Brushes.Black;
+        private Brush _brush = Theme.Ink;
         private string _delta = "";
         public MapDefinition Map { get; } = map;
         public string Name => Map.Name;
@@ -272,7 +272,7 @@ public partial class MainWindow : Window
         foreach (var row in _mapRows)
         {
             bool ch = changes.TryGetValue(row.Map.Id, out var c);
-            row.Brush = ch ? Brushes.Crimson : row.Map.Folder == "Potential maps" ? Brushes.SlateGray : Brushes.Black;
+            row.Brush = ch ? Theme.Status(BadgeKind.Bad) : row.Map.Folder == "Potential maps" ? Theme.InkMuted : Theme.Ink;
             row.Delta = ch ? c!.ChangedCells.ToString() : "";
         }
     }
@@ -507,7 +507,7 @@ public partial class MainWindow : Window
             var link = new Button { Style = (Style)FindResource("ToolButton"), HorizontalAlignment = HorizontalAlignment.Left, HorizontalContentAlignment = HorizontalAlignment.Left, Padding = new Thickness(6, 4, 6, 4) };
             var sp = new StackPanel();
             sp.Children.Add(new TextBlock { Text = Path.GetFileNameWithoutExtension(path), FontWeight = FontWeights.SemiBold, Foreground = (Brush)FindResource("Accent") });
-            sp.Children.Add(new TextBlock { Text = path, Foreground = Brushes.Gray, FontSize = 11 });
+            sp.Children.Add(new TextBlock { Text = path, Foreground = Theme.InkMuted, FontSize = 11 });
             link.Content = sp;
             string p = path;
             link.Click += (_, _) => { if (ConfirmDiscard()) OpenAny(p); };
@@ -517,7 +517,7 @@ public partial class MainWindow : Window
             RecentMenu.Items.Add(mi);
         }
         RecentMenu.IsEnabled = RecentMenu.Items.Count > 0;
-        if (RecentList.Items.Count == 0) RecentList.Items.Add(new TextBlock { Text = "No recent projects yet.", Foreground = Brushes.Gray });
+        if (RecentList.Items.Count == 0) RecentList.Items.Add(new TextBlock { Text = "No recent projects yet.", Foreground = Theme.InkMuted });
     }
 
     private void Save_Click(object sender, RoutedEventArgs e) => SaveProject(false);
@@ -961,7 +961,7 @@ public partial class MainWindow : Window
         {
             var matches = lib.FindMatches(_project.Original.Image.ToArray(), _project.Info.EcuName, _project.Info.SoftwareNumber);
             LibMatches.ItemsSource = matches.Select(m => new LibRow(m, m.Score == 100 ? "100 %" : $"{m.Score} %",
-                m.Score >= 95 ? Brushes.ForestGreen : m.Score >= 80 ? Brushes.DarkGoldenrod : Brushes.Gray,
+                m.Score >= 95 ? Theme.Status(BadgeKind.Good) : m.Score >= 80 ? Theme.Status(BadgeKind.Warning) : Theme.InkMuted,
                 m.Entry.Title, m.Entry.OptionsText)).ToList();
             LibResult.Text = matches.Count == 0
                 ? $"No similar originals among {lib.Entries.Count} library entries."

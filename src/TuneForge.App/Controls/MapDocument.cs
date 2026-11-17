@@ -16,7 +16,7 @@ public sealed class MapDocument : DockPanel
     private readonly RowDefinition _splitRow = new() { Height = new GridLength(5) };
     private readonly RowDefinition _chartRow = new() { Height = new GridLength(1, GridUnitType.Star) };
     private readonly TextBlock _title = new() { FontSize = 15, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center };
-    private readonly TextBlock _sub = new() { Foreground = Brushes.Gray, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(10, 0, 0, 0) };
+    private readonly TextBlock _sub = new() { Foreground = Theme.InkMuted, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(10, 0, 0, 0) };
     private readonly ComboBox _display = new() { Width = 150, VerticalContentAlignment = VerticalAlignment.Center };
     private readonly List<ToggleButton> _viewButtons = [];
 
@@ -39,7 +39,7 @@ public sealed class MapDocument : DockPanel
         _display.ToolTip = "Show values, the difference to the comparison version, or the comparison's values";
         _display.SelectionChanged += (_, _) => Table.Display = (TableDisplay)_display.SelectedIndex;
         var right = new StackPanel { Orientation = Orientation.Horizontal };
-        right.Children.Add(new TextBlock { Text = "Show", VerticalAlignment = VerticalAlignment.Center, Foreground = Brushes.Gray, Margin = new Thickness(0, 0, 6, 0) });
+        right.Children.Add(new TextBlock { Text = "Show", VerticalAlignment = VerticalAlignment.Center, Foreground = Theme.InkMuted, Margin = new Thickness(0, 0, 6, 0) });
         right.Children.Add(_display);
         DockPanel.SetDock(right, Dock.Right);
         header.Children.Add(right);

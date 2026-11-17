@@ -161,19 +161,19 @@ public sealed class MapTableView : FrameworkElement
 
     protected override void OnRender(DrawingContext dc)
     {
-        dc.DrawRectangle(Brushes.White, null, new Rect(RenderSize));
+        dc.DrawRectangle(Theme.Paper, null, new Rect(RenderSize));
         double dpi = VisualTreeHelper.GetDpi(this).PixelsPerDip;
         if (_acc == null) return;
         if (_values.Length == 0)
         {
-            dc.DrawText(Text.Format("Map lies outside the binary.", Text.Ui, 13, Brushes.Gray, dpi), new Point(10, 10));
+            dc.DrawText(Text.Format("Map lies outside the binary.", Text.Ui, 13, Theme.InkMuted, dpi), new Point(10, 10));
             return;
         }
         int rows = _values.GetLength(0), cols = _values.GetLength(1);
-        var grid = new Pen(new SolidColorBrush(Color.FromRgb(0xD9, 0xDC, 0xE1)), 1);
-        var headerBg = new SolidColorBrush(Color.FromRgb(0xF1, 0xF3, 0xF5));
-        var selPen = new Pen(new SolidColorBrush(Color.FromRgb(0x1D, 0x4E, 0xD8)), 2);
-        var changedPen = new Pen(Brushes.Black, 1) { DashStyle = DashStyles.Solid };
+        var grid = new Pen(Theme.GridLine, 1);
+        var headerBg = Theme.HeaderBg;
+        var selPen = new Pen(Theme.AccentBrush, 2);
+        var changedPen = new Pen(Theme.Ink, 1) { DashStyle = DashStyles.Solid };
         double span = _max - _min;
         var (r0, r1, c0, c1) = SelRect();
         double ox = -_offset.X, oy = -_offset.Y;

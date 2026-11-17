@@ -29,7 +29,7 @@ public sealed class BatchWindow : Window
     private readonly ComboBox _preset = new() { Width = 260, ItemTemplate = PresetTemplate() };
     private readonly CheckBox _autoDetect = new() { Content = "Auto-detect checksums on each original when no preset fits", IsChecked = true };
     private readonly ProgressBar _progress = new() { Height = 16, Margin = new Thickness(0, 6, 0, 0) };
-    private readonly TextBlock _status = new() { Foreground = Brushes.DimGray, Margin = new Thickness(0, 4, 0, 0) };
+    private readonly TextBlock _status = new() { Foreground = Theme.InkSoft, Margin = new Thickness(0, 4, 0, 0) };
     private readonly Button _run = new() { Content = "Run", Padding = new Thickness(18, 4, 18, 4) };
     private readonly Button _cancel = new() { Content = "Cancel", Padding = new Thickness(14, 4, 14, 4), IsEnabled = false, Margin = new Thickness(8, 0, 0, 0) };
     private CancellationTokenSource? _cts;
@@ -186,7 +186,7 @@ public sealed class BatchWindow : Window
                     Dispatcher.Invoke(() =>
                     {
                         _results.Add(new Row(r, Path.GetFileName(r.File), r.Status.ToString(),
-                            r.Status switch { BatchStatus.Ok => Brushes.ForestGreen, BatchStatus.Skipped => Brushes.DarkGoldenrod, _ => Brushes.Crimson },
+                            r.Status switch { BatchStatus.Ok => Theme.Status(BadgeKind.Good), BatchStatus.Skipped => Theme.Status(BadgeKind.Warning), _ => Theme.Status(BadgeKind.Bad) },
                             r.Detail + (action == BatchAction.Identify ? $"   · {r.Size:N0} B · checksums {r.Checksums} · potential maps {r.PotentialMaps}" : "")));
                         _progress.Value++;
                         _status.Text = $"{_progress.Value} of {files.Count}: {Path.GetFileName(r.File)}";

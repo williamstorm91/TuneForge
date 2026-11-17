@@ -26,7 +26,7 @@ public sealed class BinaryGraphView : Control
         Focusable = true;
         FocusVisualStyle = null;
         ClipToBounds = true;
-        Background = Brushes.White;
+        Background = Theme.Paper;
         _children = new VisualCollection(this) { _scroll };
         _scroll.ValueChanged += (_, _) => InvalidateVisual();
     }
@@ -181,12 +181,12 @@ public sealed class BinaryGraphView : Control
         }
 
         // grid + labels
-        var gridPen = new Pen(new SolidColorBrush(Color.FromRgb(0xEE, 0xF0, 0xF3)), 1);
+        var gridPen = new Pen(Theme.GridFaint, 1);
         for (int k = 0; k <= 4; k++)
         {
             double y = plot.Bottom - plot.Height * k / 4;
             dc.DrawLine(gridPen, new Point(plot.Left, y), new Point(plot.Right, y));
-            var ft = Text.Format(Text.Number(Math.Round(vmin + (vmax - vmin) * k / 4)), Text.Mono, 10, Brushes.Gray, dpi);
+            var ft = Text.Format(Text.Number(Math.Round(vmin + (vmax - vmin) * k / 4)), Text.Mono, 10, Theme.InkMuted, dpi);
             dc.DrawText(ft, new Point(plot.Left - ft.Width - 4, y - ft.Height / 2));
         }
         int labels = Math.Max(2, (int)(plot.Width / 110));
@@ -196,7 +196,7 @@ public sealed class BinaryGraphView : Control
             int addr = (int)(start + (x - plot.Left) * _bytesPerPixel);
             if (addr > _image.Length) break;
             dc.DrawLine(gridPen, new Point(x, plot.Top), new Point(x, plot.Bottom));
-            var ft = Text.Format(addr.ToString("X6"), Text.Mono, 10, Brushes.Gray, dpi);
+            var ft = Text.Format(addr.ToString("X6"), Text.Mono, 10, Theme.InkMuted, dpi);
             dc.DrawText(ft, new Point(x - ft.Width / 2, plot.Bottom + 3));
         }
 
@@ -224,14 +224,14 @@ public sealed class BinaryGraphView : Control
             }
         }
         dc.DrawGeometry(null, new Pen(new SolidColorBrush(Color.FromArgb(150, 220, 38, 38)), 1), diffs);
-        dc.DrawGeometry(null, new Pen(new SolidColorBrush(Color.FromRgb(0x1D, 0x4E, 0xD8)), 1), line);
+        dc.DrawGeometry(null, new Pen(Theme.AccentBrush, 1), line);
 
         // cursor
         double cx = plot.Left + (CursorOffset - start) / _bytesPerPixel;
-        if (cx >= plot.Left && cx <= plot.Right) dc.DrawLine(new Pen(Brushes.Black, 1) { DashStyle = DashStyles.Dot }, new Point(cx, plot.Top), new Point(cx, plot.Bottom));
+        if (cx >= plot.Left && cx <= plot.Right) dc.DrawLine(new Pen(Theme.Ink, 1) { DashStyle = DashStyles.Dot }, new Point(cx, plot.Top), new Point(cx, plot.Bottom));
 
         string info = $"{type} {(Endianness == Endianness.Big ? "HiLo" : "LoHi")}   {Text.Number(_bytesPerPixel)} bytes/pixel   0x{(int)start:X6} – 0x{(int)Math.Min(_image.Length, start + plot.Width * _bytesPerPixel):X6}   {(AutoScale ? "autoscale" : "full range")} (A)   (Ctrl+wheel zoom, drag to select, K = map from selection)";
-        dc.DrawText(Text.Format(info, Text.Ui, 11, Brushes.Gray, dpi), new Point(plot.Left, 3));
+        dc.DrawText(Text.Format(info, Text.Ui, 11, Theme.InkMuted, dpi), new Point(plot.Left, 3));
     }
 
     private int OffsetAt(Point p)

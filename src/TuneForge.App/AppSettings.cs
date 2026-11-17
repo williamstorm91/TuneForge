@@ -9,6 +9,7 @@ public sealed class AppSettings
     public List<string> RecentFiles { get; set; } = [];
     public string LibraryFolder { get; set; } = DefaultLibraryFolder;
     public bool AutoChecksum { get; set; } = true;
+    public ThemeChoice Theme { get; set; } = ThemeChoice.Light;
 
     public static string Folder => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "TuneForge");
     public static string DefaultLibraryFolder => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "TuneForge", "Library");

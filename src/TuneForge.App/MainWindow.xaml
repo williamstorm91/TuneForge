@@ -3,7 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:c="clr-namespace:TuneForge.App.Controls"
         Title="TuneForge" Height="900" Width="1500" Icon="Assets/TuneForge.ico" WindowStartupLocation="CenterScreen"
-        Background="{StaticResource Canvas}" FontFamily="Segoe UI" FontSize="13" AllowDrop="True">
+        Background="{DynamicResource Canvas}" FontFamily="Segoe UI" FontSize="13" AllowDrop="True">
     <Window.InputBindings>
         <KeyBinding Key="N" Modifiers="Control" Command="{x:Static ApplicationCommands.New}" />
         <KeyBinding Key="O" Modifiers="Control" Command="{x:Static ApplicationCommands.Open}" />
@@ -44,7 +44,7 @@
 
     <Grid>
     <DockPanel>
-        <Menu DockPanel.Dock="Top" Background="{StaticResource Chrome}" Padding="4,2">
+        <Menu DockPanel.Dock="Top" Background="{DynamicResource Chrome}" Padding="4,2">
             <MenuItem Header="_Project">
                 <MenuItem Header="_New from binary…" InputGestureText="Ctrl+N" Click="NewFromBinary_Click" />
                 <MenuItem Header="_Open…" InputGestureText="Ctrl+O" Click="Open_Click" />
@@ -197,16 +197,16 @@
                 </StackPanel>
                 <StackPanel Orientation="Horizontal" DockPanel.Dock="Right">
                     <Button Style="{StaticResource ToolButton}" Padding="0" Margin="0,0,8,0" Click="Checksums_Click" ToolTip="Checksums — click to manage, auto-detect or apply a preset">
-                        <Border x:Name="ChecksumPill" CornerRadius="10" Padding="10,2" Background="#F3F4F6">
-                            <TextBlock x:Name="ChecksumBadge" FontWeight="SemiBold" VerticalAlignment="Center" Foreground="{StaticResource Muted}" Text="No project" />
+                        <Border x:Name="ChecksumPill" CornerRadius="10" Padding="10,2" Background="{DynamicResource Line}">
+                            <TextBlock x:Name="ChecksumBadge" FontWeight="SemiBold" VerticalAlignment="Center" Foreground="{DynamicResource Muted}" Text="No project" />
                         </Border>
                     </Button>
                     <Button Style="{StaticResource ToolButton}" Click="Palette_Click" ToolTip="Command palette (Ctrl+P)">
-                        <Border BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="5" Padding="8,2" Background="#FAFAFB">
+                        <Border BorderBrush="{DynamicResource Line}" BorderThickness="1" CornerRadius="5" Padding="8,2" Background="{DynamicResource Subtle}">
                             <StackPanel Orientation="Horizontal">
-                                <TextBlock FontFamily="{StaticResource Icons}" Text="&#xE721;" VerticalAlignment="Center" Foreground="{StaticResource Muted}" />
-                                <TextBlock Text="Search maps and commands" Margin="6,0,18,0" Foreground="{StaticResource Muted}" />
-                                <TextBlock Text="Ctrl+P" Foreground="{StaticResource Muted}" FontSize="11" VerticalAlignment="Center" />
+                                <TextBlock FontFamily="{StaticResource Icons}" Text="&#xE721;" VerticalAlignment="Center" Foreground="{DynamicResource Muted}" />
+                                <TextBlock Text="Search maps and commands" Margin="6,0,18,0" Foreground="{DynamicResource Muted}" />
+                                <TextBlock Text="Ctrl+P" Foreground="{DynamicResource Muted}" FontSize="11" VerticalAlignment="Center" />
                             </StackPanel>
                         </Border>
                     </Button>
@@ -260,18 +260,18 @@
             </StackPanel>
         </Border>
 
-        <StatusBar DockPanel.Dock="Bottom" Background="{StaticResource Chrome}" BorderBrush="{StaticResource Line}" BorderThickness="0,1,0,0">
+        <StatusBar DockPanel.Dock="Bottom" Background="{DynamicResource Chrome}" BorderBrush="{DynamicResource Line}" BorderThickness="0,1,0,0">
             <StatusBar.ItemsPanel>
                 <ItemsPanelTemplate>
                     <DockPanel LastChildFill="True" />
                 </ItemsPanelTemplate>
             </StatusBar.ItemsPanel>
             <StatusBarItem DockPanel.Dock="Right">
-                <TextBlock x:Name="LicenseText" Foreground="{StaticResource Muted}" Cursor="Hand" MouseLeftButtonUp="LicenseText_Click" ToolTip="Licence — click for details" />
+                <TextBlock x:Name="LicenseText" Foreground="{DynamicResource Muted}" Cursor="Hand" MouseLeftButtonUp="LicenseText_Click" ToolTip="Licence — click for details" />
             </StatusBarItem>
             <Separator DockPanel.Dock="Right" />
             <StatusBarItem DockPanel.Dock="Right">
-                <TextBlock x:Name="CursorText" FontFamily="Consolas" Foreground="#374151" />
+                <TextBlock x:Name="CursorText" FontFamily="Consolas" Foreground="{DynamicResource Strong}" />
             </StatusBarItem>
             <Separator DockPanel.Dock="Right" />
             <StatusBarItem><TextBlock x:Name="StatusText" Text="Ready." TextTrimming="CharacterEllipsis" /></StatusBarItem>
@@ -285,7 +285,7 @@
             </Grid.ColumnDefinitions>
 
             <!-- Sidebar -->
-            <TabControl x:Name="Sidebar" Grid.Column="0" Background="{StaticResource Chrome}" BorderThickness="0" Padding="0">
+            <TabControl x:Name="Sidebar" Grid.Column="0" Background="{DynamicResource Chrome}" BorderThickness="0" Padding="0">
                 <TabItem Header="Maps">
                     <DockPanel>
                         <TextBox x:Name="SearchBox" DockPanel.Dock="Top" Margin="8" Padding="4,3" TextChanged="SearchBox_TextChanged" ToolTip="Filter by name, folder, description or address" />
@@ -294,8 +294,8 @@
                                 <GroupStyle>
                                     <GroupStyle.HeaderTemplate>
                                         <DataTemplate>
-                                            <TextBlock FontWeight="SemiBold" Margin="2,8,0,2" Foreground="#374151">
-                                                <Run Text="{Binding Name, Mode=OneWay}" /> <Run Text="{Binding ItemCount, Mode=OneWay, StringFormat=({0})}" Foreground="#9CA3AF" />
+                                            <TextBlock FontWeight="SemiBold" Margin="2,8,0,2" Foreground="{DynamicResource Strong}">
+                                                <Run Text="{Binding Name, Mode=OneWay}" /> <Run Text="{Binding ItemCount, Mode=OneWay, StringFormat=({0})}" Foreground="{DynamicResource Faint}" />
                                             </TextBlock>
                                         </DataTemplate>
                                     </GroupStyle.HeaderTemplate>
@@ -367,7 +367,7 @@
                 <TabItem Header="Library">
                     <DockPanel>
                         <StackPanel DockPanel.Dock="Top" Margin="8,8,8,0">
-                            <TextBlock x:Name="LibFolderText" Foreground="{StaticResource Muted}" TextTrimming="CharacterEllipsis" FontSize="11" />
+                            <TextBlock x:Name="LibFolderText" Foreground="{DynamicResource Muted}" TextTrimming="CharacterEllipsis" FontSize="11" />
                             <WrapPanel Margin="0,6,0,0">
                                 <Button Content="Find matches" Style="{StaticResource PrimaryButton}" Padding="10,4" Margin="0,0,6,6" Click="LibFind_Click" />
                                 <Button Content="Add current…" Padding="10,3" Margin="0,0,6,6" Click="LibAdd_Click" ToolTip="Store original → current version as a library pair" />
@@ -375,7 +375,7 @@
                             </WrapPanel>
                         </StackPanel>
                         <StackPanel DockPanel.Dock="Bottom" Margin="8">
-                            <TextBlock x:Name="LibResult" TextWrapping="Wrap" Foreground="{StaticResource Muted}" Margin="0,0,0,6" />
+                            <TextBlock x:Name="LibResult" TextWrapping="Wrap" Foreground="{DynamicResource Muted}" Margin="0,0,0,6" />
                             <Button Content="Apply selected tune as new version" Style="{StaticResource PrimaryButton}" Click="LibApply_Click" />
                         </StackPanel>
                         <ListView x:Name="LibMatches" BorderThickness="0" MouseDoubleClick="LibApply_Click">
@@ -395,7 +395,7 @@
                 </TabItem>
             </TabControl>
 
-            <GridSplitter Grid.Column="1" Width="5" HorizontalAlignment="Stretch" Background="{StaticResource Line}" />
+            <GridSplitter Grid.Column="1" Width="5" HorizontalAlignment="Stretch" Background="{DynamicResource Line}" />
 
             <!-- Documents + changes -->
             <Grid Grid.Column="2">
@@ -404,12 +404,12 @@
                     <RowDefinition Height="5" />
                     <RowDefinition x:Name="ChangesRow" Height="170" />
                 </Grid.RowDefinitions>
-                <TabControl x:Name="Docs" Margin="4,4,4,0" BorderBrush="{StaticResource Line}" SelectionChanged="Docs_SelectionChanged">
+                <TabControl x:Name="Docs" Margin="4,4,4,0" BorderBrush="{DynamicResource Line}" SelectionChanged="Docs_SelectionChanged">
                     <TabItem x:Name="StartTab" Header="Start">
                         <ScrollViewer VerticalScrollBarVisibility="Auto" Background="White">
                             <StackPanel Margin="48,36" MaxWidth="760" HorizontalAlignment="Left">
                                 <TextBlock Text="TuneForge" FontSize="30" FontWeight="SemiBold" />
-                                <TextBlock Text="Open an original read to start, or continue a project." Foreground="{StaticResource Muted}" Margin="0,4,0,22" FontSize="14" />
+                                <TextBlock Text="Open an original read to start, or continue a project." Foreground="{DynamicResource Muted}" Margin="0,4,0,22" FontSize="14" />
                                 <WrapPanel>
                                     <Button Style="{StaticResource PrimaryButton}" Click="NewFromBinary_Click" Margin="0,0,10,0" Padding="18,10">
                                         <StackPanel Orientation="Horizontal"><TextBlock FontFamily="{StaticResource Icons}" Text="&#xE8A5;" Margin="0,0,8,0" VerticalAlignment="Center" /><TextBlock Text="New project from binary" /></StackPanel>
@@ -420,13 +420,13 @@
                                 </WrapPanel>
                                 <TextBlock Text="RECENT" Style="{StaticResource PanelHeader}" Margin="0,28,0,6" />
                                 <ItemsControl x:Name="RecentList" />
-                                <TextBlock Text="Tip: drop a .bin or .tfp file anywhere on this window." Foreground="{StaticResource Muted}" Margin="0,24,0,0" />
+                                <TextBlock Text="Tip: drop a .bin or .tfp file anywhere on this window." Foreground="{DynamicResource Muted}" Margin="0,24,0,0" />
                             </StackPanel>
                         </ScrollViewer>
                     </TabItem>
                     <TabItem x:Name="HexTab" Header="Hexdump">
                         <DockPanel>
-                            <Border x:Name="FindBar" DockPanel.Dock="Top" Background="#FAFAFB" BorderBrush="{StaticResource Line}" BorderThickness="0,0,0,1" Padding="8,5" Visibility="Collapsed">
+                            <Border x:Name="FindBar" DockPanel.Dock="Top" Background="{DynamicResource Subtle}" BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,1" Padding="8,5" Visibility="Collapsed">
                                 <StackPanel Orientation="Horizontal">
                                     <TextBlock FontFamily="{StaticResource Icons}" Text="&#xE721;" VerticalAlignment="Center" Margin="0,0,8,0" />
                                     <ComboBox x:Name="FindMode" Width="150" SelectedIndex="0">
@@ -440,11 +440,11 @@
                                     <TextBox x:Name="FindText" Width="260" Margin="6,0" VerticalContentAlignment="Center" KeyDown="FindText_KeyDown" />
                                     <Button Content="Previous" Padding="10,2" Margin="0,0,4,0" Click="FindPrev_Click" />
                                     <Button Content="Next" Padding="10,2" Margin="0,0,10,0" Click="FindNext_Click" />
-                                    <TextBlock x:Name="FindResult" VerticalAlignment="Center" Foreground="{StaticResource Muted}" />
+                                    <TextBlock x:Name="FindResult" VerticalAlignment="Center" Foreground="{DynamicResource Muted}" />
                                     <Button Style="{StaticResource ToolButton}" Margin="10,0,0,0" Click="CloseFind_Click" ToolTip="Close (Esc)"><TextBlock FontFamily="{StaticResource Icons}" Text="&#xE711;" /></Button>
                                 </StackPanel>
                             </Border>
-                            <Border DockPanel.Dock="Bottom" Background="{StaticResource Canvas}" BorderBrush="{StaticResource Line}" BorderThickness="0,1,0,0" Padding="6,2">
+                            <Border DockPanel.Dock="Bottom" Background="{DynamicResource Canvas}" BorderBrush="{DynamicResource Line}" BorderThickness="0,1,0,0" Padding="6,2">
                                 <StackPanel Orientation="Horizontal">
                                     <ToggleButton x:Name="HexTextBtn" Style="{StaticResource ToggleTool}" Content="Text" IsChecked="True" Click="ShowHex_Click" Padding="10,2" />
                                     <ToggleButton x:Name="HexGraphBtn" Style="{StaticResource ToggleTool}" Content="2D" Click="ShowGraph_Click" Padding="10,2" />
@@ -458,7 +458,7 @@
                                     <RowDefinition x:Name="HexGraphRow" Height="0" />
                                 </Grid.RowDefinitions>
                                 <c:HexView x:Name="Hex" Grid.Row="0" />
-                                <GridSplitter Grid.Row="1" HorizontalAlignment="Stretch" Background="{StaticResource Line}" />
+                                <GridSplitter Grid.Row="1" HorizontalAlignment="Stretch" Background="{DynamicResource Line}" />
                                 <c:BinaryGraphView x:Name="Graph" Grid.Row="2" />
                             </Grid>
                         </DockPanel>
@@ -477,7 +477,7 @@
 
                 <GridSplitter Grid.Row="1" Height="5" HorizontalAlignment="Stretch" Background="Transparent" />
 
-                <Border Grid.Row="2" Margin="4,0,4,4" Background="{StaticResource Chrome}" BorderBrush="{StaticResource Line}" BorderThickness="1">
+                <Border Grid.Row="2" Margin="4,0,4,4" Background="{DynamicResource Chrome}" BorderBrush="{DynamicResource Line}" BorderThickness="1">
                     <DockPanel>
                         <DockPanel DockPanel.Dock="Top" Margin="0,0,8,0">
                             <TextBlock x:Name="ChangesHeader" Text="CHANGES" Style="{StaticResource PanelHeader}" Margin="10,6,10,4" />
@@ -507,14 +507,14 @@
         <Border Width="620" VerticalAlignment="Top" Margin="0,90,0,0" Background="White" CornerRadius="10" Padding="0,0,0,8" MouseLeftButtonDown="PaletteBox_MouseDown">
             <Border.Effect><DropShadowEffect BlurRadius="24" ShadowDepth="4" Opacity="0.3" /></Border.Effect>
             <DockPanel>
-                <TextBox x:Name="PaletteText" DockPanel.Dock="Top" FontSize="16" Padding="12,10" BorderThickness="0,0,0,1" BorderBrush="{StaticResource Line}"
+                <TextBox x:Name="PaletteText" DockPanel.Dock="Top" FontSize="16" Padding="12,10" BorderThickness="0,0,0,1" BorderBrush="{DynamicResource Line}"
                          TextChanged="PaletteText_TextChanged" PreviewKeyDown="PaletteText_PreviewKeyDown" />
                 <ListBox x:Name="PaletteList" MaxHeight="420" BorderThickness="0" MouseDoubleClick="PaletteList_MouseDoubleClick" HorizontalContentAlignment="Stretch" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
                     <ListBox.ItemTemplate>
                         <DataTemplate>
                             <DockPanel Margin="6,3">
-                                <TextBlock DockPanel.Dock="Right" Text="{Binding Hint}" Foreground="#9CA3AF" FontSize="11" VerticalAlignment="Center" />
-                                <TextBlock FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Text="{Binding Icon}" Width="22" VerticalAlignment="Center" Foreground="#6B7280" />
+                                <TextBlock DockPanel.Dock="Right" Text="{Binding Hint}" Foreground="{DynamicResource Faint}" FontSize="11" VerticalAlignment="Center" />
+                                <TextBlock FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Text="{Binding Icon}" Width="22" VerticalAlignment="Center" Foreground="{DynamicResource Muted}" />
                                 <TextBlock Text="{Binding Title}" FontSize="13" />
                             </DockPanel>
                         </DataTemplate>

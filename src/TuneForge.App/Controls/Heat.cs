@@ -29,7 +29,7 @@ internal static class Heat
         double f = pos - i;
         Color a = Stops[i], c = Stops[i + 1];
         Color mix = Color.FromRgb(Lerp(a.R, c.R, f), Lerp(a.G, c.G, f), Lerp(a.B, c.B, f));
-        Color bg = Colors.White;
+        Color bg = Theme.HeatBase;
         var result = new SolidColorBrush(Color.FromRgb(Lerp(bg.R, mix.R, strength), Lerp(bg.G, mix.G, strength), Lerp(bg.B, mix.B, strength)));
         result.Freeze();
         Cache[key] = result;
@@ -37,6 +37,9 @@ internal static class Heat
     }
 
     public static Color Solid(double t) => Brush(t, 1).Color;
+
+    /// <summary>Called when the theme changes (the blend base differs).</summary>
+    public static void ClearCache() => Cache.Clear();
 
     private static byte Lerp(byte a, byte b, double f) => (byte)Math.Round(a + (b - a) * f);
 }
