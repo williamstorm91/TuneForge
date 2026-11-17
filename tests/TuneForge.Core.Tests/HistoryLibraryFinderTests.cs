@@ -310,3 +310,40 @@ public class MapFinderTests
         Assert.Empty(MapFinder.Find(img, known: [known]));
     }
 }
+
+/// <summary>
+/// Quality floor for the map finder, measured against a WinOLS map pack for the very ROM being searched (the pack's
+/// addresses are the ones the file really has, unlike an A2L of a sibling software version). The pack lives in the
+/// external reference data, so this passes without it; when it is present, a change that makes the finder worse fails.
+/// </summary>
+public class MapFinderQualityTests
+{
+    [Fact]
+    public void KeepsItsPrecisionAndRecallOnARealRom()
+    {
+        string dir = Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "..", "testdata", "external");
+        string romPath = Path.Combine(dir, "roms", "8N0906018CB.bin");
+        string packPath = Path.Combine(dir, "kp", "8N0906018CB.kp");
+        if (!File.Exists(romPath) || !File.Exists(packPath)) return;
+
+        var image = new BinaryImage(File.ReadAllBytes(romPath));
+        var known = TuneForge.Core.Import.KpReader.Load(packPath, new TuneForge.Core.Import.KpReader.Options { ImageLength = image.Length })
+            .Maps.Where(m => m.CellCount >= 4).ToList();
+        var found = MapFinder.Find(image);
+
+        int onKnown = found.Count(f => known.Any(k => Math.Abs(f.Map.Address - k.Address) <= 16));
+        int exact = known.Count(k => found.Any(f => f.Map.Address == k.Address && f.Map.Columns == k.Columns && f.Map.Rows == k.Rows));
+        double precision = (double)onKnown / Math.Max(1, found.Count);
+        double recall = (double)exact / Math.Max(1, known.Count);
+
+        Assert.True(known.Count > 900, $"{known.Count} known maps");
+        Assert.True(precision >= 0.55, $"precision {precision:P0} ({onKnown} of {found.Count} hits on a known map)");
+        Assert.True(recall >= 0.09, $"recall {recall:P0} ({exact} of {known.Count} known maps)");
+
+        // Recall on two-dimensional maps is the number worth growing: most of the pack is 1xN axis series without a
+        // count field, which the finder cannot anchor on.
+        var twoD = known.Where(m => m.Rows >= 4 && m.Columns >= 4).ToList();
+        int twoDFound = twoD.Count(k => found.Any(f => f.Map.Address == k.Address && f.Map.Columns == k.Columns && f.Map.Rows == k.Rows));
+        Assert.True(twoDFound >= 95, $"{twoDFound} of {twoD.Count} two-dimensional maps found");
+    }
+}

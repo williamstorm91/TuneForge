@@ -49,6 +49,9 @@ public static class KpReader
 {
     private const int EnumSize = 4; // the enums (Type, DataOrg, DataSource) are stored as int32
 
+    /// <summary>Ceiling on the inflated map block: the real 1 MB pack's is 2.2 MB, so 64 MB is generous.</summary>
+    private const long MaxIntern = 64L * 1024 * 1024;
+
     public sealed class Options
     {
         /// <summary>Image length; records outside it are reported and skipped.</summary>
@@ -104,14 +107,15 @@ public static class KpReader
             r.I32();                         // built-in marker (9000 "My maps", 9001 "Hexdump")
             string name = r.String();
             r.Skip(2 + 4 + 15);              // flags, style, pad
-            pack.Folders.Add((id, Clean(name)));
+            if (pack.Folders.All(f => f.Id != id)) pack.Folders.Add((id, Clean(name)));
         }
 
         var mapsReader = new Reader(maps);
         if (mapsReader.U8() != 0) pack.Warnings.Add("the map block does not start with the expected zero byte.");
         int count = mapsReader.I32();
         if (count < 0 || count > 200000) throw mapsReader.Fail($"map count {count}");
-        var folders = pack.Folders.ToDictionary(f => f.Id, f => f.Name);
+        var folders = new Dictionary<int, string>();
+        foreach (var (id, name) in pack.Folders) folders.TryAdd(id, name); // a repeated id keeps its first name
         var seen = new HashSet<(string, int, int, int)>();
         int duplicates = 0;
         for (int i = 0; i < count; i++)
@@ -355,9 +359,18 @@ public static class KpReader
             using var archive = new ZipArchive(new MemoryStream(zip, writable: false), ZipArchiveMode.Read);
             var entry = archive.Entries.FirstOrDefault(e => e.FullName == "intern")
                         ?? throw new FormatException("the archive has no \"intern\" entry");
+            if (entry.Length > MaxIntern)
+                throw new FormatException($"the map records claim {entry.Length:N0} bytes, more than a pack can hold");
             using var stream = entry.Open();
             using var memory = new MemoryStream();
-            stream.CopyTo(memory);
+            var buffer = new byte[64 * 1024];
+            int read;
+            while ((read = stream.Read(buffer, 0, buffer.Length)) > 0)
+            {
+                if (memory.Length + read > MaxIntern)
+                    throw new FormatException($"the map records inflate past {MaxIntern:N0} bytes; not reading further");
+                memory.Write(buffer, 0, read);
+            }
             return memory.ToArray();
         }
         catch (Exception ex) when (ex is InvalidDataException or FormatException)

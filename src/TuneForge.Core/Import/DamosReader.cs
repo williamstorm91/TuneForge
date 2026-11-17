@@ -190,10 +190,9 @@ public static class DamosReader
 
                 case "/SPZ":
                 {
-                    var rec = ParseSpz(f);
-                    if (rec == null) break;
-                    records.Add(rec);
-                    open = rec;
+                    // Always rebind: an unreadable record must not leave the previous one collecting its lines.
+                    open = ParseSpz(f);
+                    if (open != null) records.Add(open);
                     break;
                 }
 
@@ -344,12 +343,12 @@ public static class DamosReader
                 break;
 
             case 13:
-                map.Columns = Math.Max(1, fkX.Ref is >= 1 and <= 512 ? fkX.Ref : 1);
+                map.Columns = Points(rec.Name, fkX.Ref, warnings);
                 break;
 
             case 2 or 4 or 6:
             {
-                map.Columns = Math.Max(1, fkX.Ref);
+                map.Columns = Points(rec.Name, fkX.Ref, warnings);
                 map.XAxis = rec.Type == 2
                     ? AxisOf(address, xBits, xSigned, regs.GetValueOrDefault(x.Id), x, signals, tables, verbal, options, ordinal: false)
                     : OrdinalAxis(Measure(regs.GetValueOrDefault(x.Id), x.Min, x.Max, tables, verbal), signals.GetValueOrDefault(x.Ref, ""));
@@ -373,8 +372,8 @@ public static class DamosReader
             }
 
             case 5:
-                map.Rows = Math.Max(1, fkX.Ref);
-                map.Columns = Math.Max(1, fkY.Ref);
+                map.Rows = Points(rec.Name, fkX.Ref, warnings);
+                map.Columns = Points(rec.Name, fkY.Ref, warnings);
                 map.YAxis = OrdinalAxis(Measure(regs.GetValueOrDefault(x.Id), x.Min, x.Max, tables, verbal), signals.GetValueOrDefault(x.Ref, ""));
                 map.XAxis = OrdinalAxis(Measure(regs.GetValueOrDefault(y.Id), y.Min, y.Max, tables, verbal), signals.GetValueOrDefault(y.Ref, ""));
                 break;
@@ -382,8 +381,8 @@ public static class DamosReader
             case 3:
             {
                 // /SPX and /FKX describe the rows (Y axis), /SPY and /FKY the columns (X axis).
-                map.Rows = Math.Max(1, fkX.Ref);
-                map.Columns = Math.Max(1, fkY.Ref);
+                map.Rows = Points(rec.Name, fkX.Ref, warnings);
+                map.Columns = Points(rec.Name, fkY.Ref, warnings);
                 map.YAxis = AxisOf(address, xBits, xSigned, regs.GetValueOrDefault(x.Id), x, signals, tables, verbal, options, ordinal: false);
                 map.XAxis = AxisOf(address, yBits, ySigned, regs.GetValueOrDefault(y.Id), y, signals, tables, verbal, options, ordinal: false);
                 PlaceMap(map, address, xBits, yBits, bits);
@@ -414,6 +413,14 @@ public static class DamosReader
             return null;
         }
         return map;
+    }
+
+    /// <summary>A dimension count; anything outside what the format can hold is a corrupt record, not a big map.</summary>
+    private static int Points(string name, int count, List<string> warnings)
+    {
+        if (count is >= 1 and <= 512) return count;
+        if (count != 0) warnings.Add($"{name}: {count} points is outside 1…512; the record is read as a single point.");
+        return 1;
     }
 
     private static void PlaceCurve(MapDefinition map, int baseAddress, int axisBits, int valueBits, bool axisHoldsValues)
