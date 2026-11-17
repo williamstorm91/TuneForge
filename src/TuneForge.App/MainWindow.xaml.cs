@@ -287,6 +287,7 @@ public partial class MainWindow : Window
             _project.Checksums.AddRange(layout.Blocks.Select(b => b.Clone()));
             _dirty = true;
             StatusText.Text += $" Checksums: {reason}.";
+            UpdateChecksumBadge();
         }
     }
 
