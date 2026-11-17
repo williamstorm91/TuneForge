@@ -78,6 +78,7 @@
                     <MenuItem Header="Export all maps as TunerPro _XDF…" Click="ExportXdf_Click" />
                     <MenuItem Header="Export all maps as _A2L (ASAM MCD-2 MC)…" Click="ExportA2l_Click" />
                     <Separator />
+                    <MenuItem Header="Export all _versions (mass export)…" Click="MassExport_Click" ToolTip="Every version in one run, checksums corrected, with an index" />
                     <MenuItem Header="Export project _properties…" Click="ExportProperties_Click" />
                     <MenuItem Header="Import project properties…" Click="ImportProperties_Click" />
                     <Separator />

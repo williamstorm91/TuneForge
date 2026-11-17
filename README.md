@@ -169,6 +169,10 @@ dotnet run --project tools/TuneForge.LicenseTool -- issue --key ../licensing-key
 - **`tf-inspect`** (the verification CLI in `tools/`) gained `dam`, `layout`, `kp` and `csv`: both check a description against a ROM,
   and `dam` scores big- and little-endian reading by how many values land inside the limits the file states.
 
+- **Mass export.** Export & import › Export all versions writes every version in one run, in the source's own format,
+  with checksums corrected, plus a CSV and HTML index naming what changed in each file — the hand-over a customer gets.
+  A version whose checksums cannot be corrected is still written and says so in the index, because a file that lies about
+  its state is worse than one that admits it.
 - **Customer book.** Miscellaneous › Customers: names, contact details, vehicle and notes, with search; "Use for this
   project" sets the project's customer. Stored as a small JSON file beside the settings, and a project keeps only the
   customer's name, so it stays readable if the book is missing.

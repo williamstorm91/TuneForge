@@ -20,6 +20,7 @@ using TuneForge.Core.Compare;
 using TuneForge.Core.Import;
 using TuneForge.Core.Library;
 using TuneForge.Core.Maps;
+using TuneForge.Core.Export;
 using TuneForge.Core.Scripting;
 using TuneForge.Core.Projects;
 
@@ -994,6 +995,40 @@ public partial class MainWindow : Window
     /// Writes the project's descriptive properties - vehicle, ECU numbers, customer, notes - as a small JSON file that
     /// can be filled in once and reused. No ROM, no maps: safe to email and to keep in a customer's folder.
     /// </summary>
+    /// <summary>
+    /// Writes every version at once, checksums corrected, plus an index the customer can be sent with the files.
+    /// </summary>
+    private void MassExport_Click(object sender, RoutedEventArgs e)
+    {
+        if (_project == null) return;
+        var pick = new OpenFolderDialog { Title = "Where to export every version" };
+        if (pick.ShowDialog(this) != true) return;
+        try
+        {
+            Mouse.OverrideCursor = Cursors.Wait;
+            var result = MassExport.Run(_project, pick.FolderName, new MassExport.Options
+            {
+                IncludeOriginal = MessageBox.Show(this, "Include the original as well?", "Mass export",
+                    MessageBoxButton.YesNo, MessageBoxImage.Question) == MessageBoxResult.Yes,
+            });
+            var lines = result.Versions.Take(12)
+                .Select(v => $"  {Path.GetFileName(v.Path)}  {(v.ChecksumBlocksCorrected > 0 ? $"{v.ChecksumBlocksCorrected} checksum(s) fixed" : v.Note)}");
+            MessageBox.Show(this,
+                $"{result.Versions.Count} file(s) written to {pick.FolderName}." +
+                (result.IndexPath.Length > 0 ? Environment.NewLine + "Index: " + Path.GetFileName(result.IndexPath) : "") +
+                Environment.NewLine + Environment.NewLine + string.Join(Environment.NewLine, lines) +
+                (result.Warnings.Count > 0 ? Environment.NewLine + Environment.NewLine + result.Warnings.Count + " warning(s) - see the index." : ""),
+                "Mass export", MessageBoxButton.OK,
+                result.Warnings.Count > 0 ? MessageBoxImage.Warning : MessageBoxImage.Information);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            MessageBox.Show(this, "Could not export:" + Environment.NewLine + ex.Message, "Mass export",
+                MessageBoxButton.OK, MessageBoxImage.Error);
+        }
+        finally { Mouse.OverrideCursor = null; }
+    }
+
     private void ExportProperties_Click(object sender, RoutedEventArgs e)
     {
         if (_project == null) return;
