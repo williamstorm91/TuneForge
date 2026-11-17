@@ -25,6 +25,21 @@ public interface IChecksumModule
     /// algorithms that read words. <paramref name="initialValue"/> is the block's initial value (0 = module default).
     /// </summary>
     uint Compute(ReadOnlySpan<byte> data, IReadOnlyList<ByteRange> ranges, bool bigEndian, uint initialValue);
+
+    /// <summary>
+    /// ECU or firmware family the module is written for, e.g. "Bosch ME7.1/ME7.5". Shown in the module list so a
+    /// tuner can see which plugin to try; empty for generic algorithms.
+    /// </summary>
+    string Family => "";
+
+    /// <summary>
+    /// Finds the checksums this module covers in an <b>unmodified original</b>: the blocks' ranges, where each value is
+    /// stored and how it is computed. Return only blocks whose stored value equals the computed value — a module that
+    /// guesses would otherwise report checksums that do not exist.
+    /// <see cref="ChecksumModules.Probe"/> verifies every block again and rejects the rest, so a plugin is only ever
+    /// trusted for a ROM it actually reproduces.
+    /// </summary>
+    IReadOnlyList<ChecksumBlock> Locate(ReadOnlySpan<byte> rom) => [];
 }
 
 /// <summary>Where a module came from (shown in the module list).</summary>

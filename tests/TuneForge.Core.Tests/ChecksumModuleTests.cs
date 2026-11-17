@@ -111,3 +111,120 @@ public class ChecksumModuleTests
         }
     }
 }
+
+/// <summary>A plugin that knows its own layout: a 16-bit sum in the last two bytes of every 4 KB bank.</summary>
+public sealed class BankSumModule : IChecksumModule
+{
+    public const int BankSize = 0x1000;
+    public string Name => "Test: 4 KB bank sum";
+    public string Family => "Test ECU family";
+    public string Description => "16-bit sum of each 4 KB bank, stored in its last two bytes";
+    public int ResultSize => 2;
+
+    public uint Compute(ReadOnlySpan<byte> data, IReadOnlyList<ByteRange> ranges, bool bigEndian, uint initialValue)
+    {
+        uint s = initialValue;
+        foreach (var r in ranges)
+            for (int i = r.Start; i + 1 < r.End; i += 2)
+                s += bigEndian ? (uint)(data[i] << 8 | data[i + 1]) : (uint)(data[i + 1] << 8 | data[i]);
+        return s & 0xFFFF;
+    }
+
+    public IReadOnlyList<ChecksumBlock> Locate(ReadOnlySpan<byte> rom)
+    {
+        var blocks = new List<ChecksumBlock>();
+        for (int b = 0; b + BankSize <= rom.Length; b += BankSize)
+            blocks.Add(new ChecksumBlock
+            {
+                Name = $"Bank at 0x{b:X}",
+                Algorithm = ChecksumAlgorithm.Module,
+                Module = Name,
+                Ranges = [new ByteRange(b, b + BankSize - 2)],
+                StoreAddress = b + BankSize - 2,
+                StoreSize = 2,
+                Endianness = Endianness.Big,
+            });
+        return blocks;
+    }
+}
+
+/// <summary>A plugin that proposes checksums that do not reproduce the stored value.</summary>
+public sealed class LyingModule : IChecksumModule
+{
+    public string Name => "Test: lying module";
+    public string Family => "Any";
+    public string Description => "Always proposes 0x1234";
+    public int ResultSize => 2;
+    public uint Compute(ReadOnlySpan<byte> data, IReadOnlyList<ByteRange> ranges, bool bigEndian, uint initialValue) => 0x1234;
+    public IReadOnlyList<ChecksumBlock> Locate(ReadOnlySpan<byte> rom) =>
+        [new() { Name = "invented", Algorithm = ChecksumAlgorithm.Module, Ranges = [new ByteRange(0, 0x100)], StoreAddress = 0x100, StoreSize = 2 }];
+}
+
+public class ChecksumProbeTests
+{
+    private static BinaryImage RomWithBankSums()
+    {
+        var data = new byte[2 * BankSumModule.BankSize];
+        new Random(7).NextBytes(data);
+        for (int b = 0; b < data.Length; b += BankSumModule.BankSize)
+            data[b + BankSumModule.BankSize - 2] = data[b + BankSumModule.BankSize - 1] = 0; // placeholder
+        var img = new BinaryImage(data);
+        var module = new BankSumModule();
+        foreach (var block in module.Locate(img.Span))
+        {
+            uint v = module.Compute(img.Span, block.Ranges, true, 0);
+            img[block.StoreAddress] = (byte)(v >> 8);
+            img[block.StoreAddress + 1] = (byte)v;
+        }
+        return img;
+    }
+
+    [Fact]
+    public void A_module_that_reproduces_the_rom_is_verified()
+    {
+        var img = RomWithBankSums();
+        ChecksumModules.Register(new BankSumModule());
+        var probe = Assert.Single(ChecksumProbe.Run(img.Span), p => p.Module == "Test: 4 KB bank sum");
+        Assert.True(probe.IsVerified);
+        Assert.Equal(2, probe.Count);
+        Assert.Equal("Test ECU family", probe.Family);
+        // and every block it produced really checks out
+        foreach (var d in probe.Verified)
+            Assert.True(ChecksumEngine.Verify(img, d.Block).IsValid);
+
+        // a single flipped byte inside a bank breaks that bank and the probe notices
+        var broken = new BinaryImage(img.ToArray());
+        broken[0x10] ^= 0xFF;
+        var after = Assert.Single(ChecksumProbe.Run(broken.Span), p => p.Module == "Test: 4 KB bank sum");
+        Assert.Equal(1, after.Count);
+        Assert.Single(after.Rejected);
+    }
+
+    [Fact]
+    public void A_module_that_invents_checksums_is_rejected()
+    {
+        ChecksumModules.Register(new LyingModule());
+        var probe = Assert.Single(ChecksumProbe.Run(new byte[0x400]), p => p.Module == "Test: lying module");
+        Assert.False(probe.IsVerified);
+        Assert.Single(probe.Rejected);
+        Assert.Empty(ChecksumProbe.Blocks([probe]));
+    }
+
+    [Fact]
+    public void Detection_also_finds_module_checksums_stored_at_a_region_end()
+    {
+        // no plugin needed: the catalogue's CRC-16/MODBUS over a 64 KB region, stored in its last two bytes
+        var data = new byte[2 * 0x10000];
+        new Random(11).NextBytes(data);
+        for (int r = 0; r < data.Length; r += 0x10000)
+        {
+            var module = ChecksumModules.Get("CRC-16/MODBUS")!;
+            uint v = module.Compute(data, [new ByteRange(r, r + 0x10000 - 2)], false, 0);
+            data[r + 0x10000 - 2] = (byte)(v >> 8);
+            data[r + 0x10000 - 1] = (byte)v;
+        }
+        var found = ChecksumDetector.Detect(new BinaryImage(data));
+        var hit = Assert.Single(found, f => f.Block.StoreAddress == 0x10000 - 2);
+        Assert.Equal("CRC-16/MODBUS", hit.Block.Module);
+    }
+}

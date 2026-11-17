@@ -28,6 +28,9 @@ public static class ChecksumDetector
         public bool FindTables { get; set; } = true;
         public bool FindRegionChecksums { get; set; } = true;
         public bool IncludeMediumConfidence { get; set; } = true;
+
+        /// <summary>Also try every installed checksum module (CRC catalogue, definition files, plugins) per region.</summary>
+        public bool IncludeModules { get; set; } = true;
     }
 
     public static List<DetectedChecksum> Detect(BinaryImage original, Options? options = null)
@@ -115,13 +118,13 @@ public static class ChecksumDetector
         var span = img.Span.ToArray();
         var regions = sizes.Distinct().SelectMany(size => Enumerable.Range(0, len / size).Select(i => (Start: i * size, End: i * size + size))).ToList();
         var results = new List<DetectedChecksum>[regions.Count];
-        Parallel.For(0, regions.Count, i => results[i] = RegionHits(img, span, regions[i].Start, regions[i].End));
+        Parallel.For(0, regions.Count, i => results[i] = RegionHits(img, span, regions[i].Start, regions[i].End, opt.IncludeModules));
         foreach (var list in results)
             foreach (var hit in list)
                 yield return hit;
     }
 
-    private static List<DetectedChecksum> RegionHits(BinaryImage img, byte[] d, int start, int end)
+    private static List<DetectedChecksum> RegionHits(BinaryImage img, byte[] d, int start, int end, bool includeModules)
     {
         var hits = new List<DetectedChecksum>();
         // full-region sums
@@ -181,7 +184,61 @@ public static class ChecksumDetector
                     if (Matches(img, c.Block)) hits.Add(c);
                 }
             }
+        if (includeModules) hits.AddRange(ModuleHits(img, d, start, end));
         return hits;
+    }
+
+    /// <summary>
+    /// The "value stored at the end or start of an aligned region" idea computed with every installed module: the CRC
+    /// catalogue, definition files and plugins. This is how a real ECU's scheme is found when nobody has written a
+    /// plugin for it yet — e.g. a CRC-32/BZIP2 over a 64 KB bank with the value in the bank's last four bytes.
+    /// </summary>
+    private static IEnumerable<DetectedChecksum> ModuleHits(BinaryImage img, byte[] d, int start, int end)
+    {
+        var modules = ChecksumModules.All;
+        if (modules.Count == 0) yield break;
+        foreach (int size in new[] { 4, 2 })
+            foreach (int store in new[] { end - size, start })
+            {
+                if (store < start || store + size > end) continue;
+                var ranges = new List<ByteRange>();
+                if (store > start) ranges.Add(new ByteRange(start, store));
+                if (store + size < end) ranges.Add(new ByteRange(store + size, end));
+                uint mask = size == 4 ? 0xFFFFFFFF : 0xFFFF;
+                uint storedBe = size == 4 ? ChecksumMath.ReadU32(d, store, true) : ChecksumMath.ReadU16(d, store, true);
+                uint storedLe = size == 4 ? ChecksumMath.ReadU32(d, store, false) : ChecksumMath.ReadU16(d, store, false);
+                if ((storedBe == 0 || storedBe == mask) && (storedLe == 0 || storedLe == mask)) continue;
+
+                foreach (var entry in modules)
+                {
+                    // an 8-bit result matches one region in 256 by chance, which is noise on a large image
+                    if (entry.Module.ResultSize < 2) continue;
+                    // word-based sums depend on the byte order; CRCs read bytes and ignore it
+                    bool wordBased = entry.Module is SumModule;
+                    foreach (bool be in wordBased ? new[] { true, false } : new[] { true })
+                    {
+                        uint value;
+                        try { value = entry.Module.Compute(d, ranges, be, 0); }
+                        catch (InvalidOperationException) { continue; } // range does not fit the module's word size
+                        foreach (var (stored, big) in new[] { (storedBe, true), (storedLe, false) })
+                        {
+                            if ((value & mask) != stored || stored == 0 || stored == mask) continue;
+                            var block = new ChecksumBlock
+                            {
+                                Algorithm = ChecksumAlgorithm.Module,
+                                Module = entry.Module.Name,
+                                Ranges = ranges,
+                                StoreAddress = store,
+                                StoreSize = size,
+                                Endianness = big ? Endianness.Big : Endianness.Little,
+                            };
+                            if (!Matches(img, block)) continue;
+                            yield return new DetectedChecksum(block, $"Module {entry.Module.Name}",
+                                size == 4 ? DetectionConfidence.High : DetectionConfidence.Medium);
+                        }
+                    }
+                }
+            }
     }
 
     private static DetectedChecksum Cand(string method, ChecksumAlgorithm alg, int start, int end, int store, int size,

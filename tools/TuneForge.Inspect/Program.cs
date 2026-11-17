@@ -1,0 +1,199 @@
+using System.Diagnostics;
+using TuneForge.Core.Binary;
+using TuneForge.Core.Checksums;
+using TuneForge.Core.Import;
+using TuneForge.Core.Maps;
+
+// Command line inspection of a firmware file with the TuneForge engine, for checking imports and
+// checksum detection against real files:
+//   tf-inspect info <file>
+//   tf-inspect checksums <file> [--no-modules]
+//   tf-inspect a2l <file.a2l> [rom] [--limit N]
+//   tf-inspect maps <rom> [--limit N]
+// Exit code 1 means something did not verify.
+
+if (args.Length < 2) { Usage(); return 2; }
+string command = args[0].ToLowerInvariant();
+string path = args[1];
+var flags = args.Skip(2).Where(a => a.StartsWith("--")).ToHashSet();
+var rest = args.Skip(2).Where(a => !a.StartsWith("--")).ToList();
+int limit = int.TryParse(ValueOf("--limit"), out int l) ? l : 10;
+
+switch (command)
+{
+    case "info": return Info(path);
+    case "checksums": return Checksums(path, includeModules: !flags.Contains("--no-modules"));
+    case "a2l": return A2l(path, rest.FirstOrDefault(), limit);
+    case "maps": return FindMaps(path, limit, ValueOf("--a2l"));
+    default: Usage(); return 2;
+}
+
+string? ValueOf(string name) => args.SkipWhile(a => a != name).Skip(1).FirstOrDefault();
+
+void Usage()
+{
+    Console.Error.WriteLine("""
+        tf-inspect — check a firmware file with the TuneForge engine
+
+          info <file>                    format (raw/Intel HEX/S-record), size, base address, SHA-256
+          checksums <file> [--no-modules] find checksum blocks and verify them against the file
+          a2l <file.a2l> [rom] [--limit N] import an A2L (optionally against the ROM) and report
+          maps <rom> [--limit N] [--a2l F]  map finder; with --a2l, score hits against known maps
+
+        Exit code 1 = something did not verify.
+        """);
+}
+
+int Info(string file)
+{
+    var fw = FirmwareFile.Load(file);
+    var image = new BinaryImage(fw.Data);
+    Console.WriteLine($"file        {Path.GetFileName(file)}");
+    Console.WriteLine($"format      {fw.Format}" + (fw.GapBytes > 0 ? $" ({fw.GapBytes:N0} gap bytes filled with FF)" : ""));
+    Console.WriteLine($"size        {fw.Data.Length:N0} bytes (0x{fw.Data.Length:X})");
+    Console.WriteLine($"base        {(fw.BaseAddress != 0 ? $"0x{fw.BaseAddress:X8}" : "0 (raw)")}");
+    Console.WriteLine($"sha256      {image.Sha256()}");
+    Console.WriteLine($"entropy     {Entropy(fw.Data):0.00} bits/byte");
+    return 0;
+}
+
+int Checksums(string file, bool includeModules)
+{
+    var fw = FirmwareFile.Load(file);
+    var image = new BinaryImage(fw.Data);
+    Console.WriteLine($"{Path.GetFileName(file)}: {fw.Data.Length:N0} bytes, format {fw.Format}");
+
+    var sw = Stopwatch.StartNew();
+    var found = ChecksumDetector.Detect(image, new ChecksumDetector.Options { IncludeModules = includeModules });
+    sw.Stop();
+    Console.WriteLine($"\nDetected checksum blocks ({found.Count}) in {sw.ElapsedMilliseconds} ms:");
+    foreach (var d in found)
+    {
+        var b = d.Block;
+        var r = ChecksumEngine.Verify(image, b);
+        Console.WriteLine($"  {b.Name,-22} {d.Method,-26} {b.AlgorithmName,-22} store 0x{b.StoreAddress:X}" +
+                          (b.ComplementAddress is { } c ? $"+inv 0x{c:X}" : "        ") +
+                          $"  [{string.Join(", ", b.Ranges.Select(x => $"0x{x.Start:X}-0x{x.End - 1:X}"))}]" +
+                          $"  {d.Confidence}  stored 0x{r.Stored:X} {(r.IsValid ? "OK" : "MISMATCH")}");
+    }
+
+    var probes = ChecksumProbe.Run(image.Span);
+    if (probes.Count > 0)
+    {
+        Console.WriteLine("\nModule probes:");
+        foreach (var p in probes)
+            Console.WriteLine($"  {p.Module} ({p.Family}): {p.Count} verified" +
+                              (p.Rejected.Count > 0 ? $", {p.Rejected.Count} rejected" : ""));
+    }
+    else Console.WriteLine("\nModule probes: no installed module claims this file.");
+
+    var bad = found.Count(d => !ChecksumEngine.Verify(image, d.Block).IsValid);
+    Console.WriteLine(bad == 0 ? "\nAll detected values match the file." : $"\n{bad} detected block(s) do not match.");
+    return found.Count > 0 && bad == 0 ? 0 : 1;
+}
+
+int A2l(string file, string? romPath, int limit)
+{
+    BinaryImage? image = null;
+    if (romPath != null)
+    {
+        var fw = FirmwareFile.Load(romPath);
+        image = new BinaryImage(fw.Data);
+        Console.WriteLine($"ROM {Path.GetFileName(romPath)}: {fw.Data.Length:N0} bytes, base 0x{fw.BaseAddress:X}");
+    }
+
+    var sw = Stopwatch.StartNew();
+    ImportResult r;
+    try
+    {
+        r = A2lImporter.Load(file, new A2lImporter.Options
+        {
+            ImageLength = image?.Length ?? 0,
+            Image = image,
+            AddressOffset = image is { Length: > 0 } && image.Length != 0 ? null : null,
+        });
+    }
+    catch (Exception ex) when (ex is FormatException or IOException or InvalidDataException)
+    {
+        Console.Error.WriteLine($"A2L import failed: {ex.Message}");
+        return 1;
+    }
+    sw.Stop();
+    Console.WriteLine($"\n{Path.GetFileName(file)}: {r.Maps.Count} characteristics imported in {sw.ElapsedMilliseconds} ms");
+    Console.WriteLine($"  kinds: " + string.Join(", ", r.Maps.GroupBy(m => m.Kind).OrderBy(g => g.Key).Select(g => $"{g.Key} {g.Count()}")));
+    Console.WriteLine($"  sizes: " + string.Join(", ", r.Maps.GroupBy(m => $"{m.Columns}x{m.Rows}").OrderByDescending(g => g.Count()).Take(8).Select(g => $"{g.Key} ({g.Count()})")));
+    Console.WriteLine($"  warnings: {r.Warnings.Count}");
+    foreach (var w in r.Warnings.Take(limit)) Console.WriteLine($"    - {w}");
+    if (r.Warnings.Count > limit) Console.WriteLine($"    ... {r.Warnings.Count - limit} more");
+
+    if (image != null)
+    {
+        int outside = r.Maps.Count(m => m.EndAddress > image.Length || m.Address < 0);
+        int withAxes = r.Maps.Count(m => m.XAxis.Source == AxisSource.Image);
+        Console.WriteLine($"  inside the ROM: {r.Maps.Count - outside} of {r.Maps.Count}, {withAxes} with an axis stored in the image");
+        // do the definitions actually land on data? a matching A2L shows varying values, not blank or constant
+        int blank = 0, constant = 0, varying = 0;
+        foreach (var m in r.Maps)
+        {
+            if (m.Address < 0 || m.EndAddress > image.Length || m.ByteLength <= m.CellType.Size()) continue; // single values are constant by nature
+            var span = image.Span.Slice(m.Address, m.ByteLength);
+            bool allSame = true;
+            for (int i = 1; i < span.Length && allSame; i++) allSame = span[i] == span[0];
+            if (span[0] == 0xFF && allSame) blank++;
+            else if (allSame) constant++;
+            else varying++;
+        }
+        Console.WriteLine($"  curves and maps over data: {varying} varying, {constant} constant, {blank} blank (0xFF) of {varying + constant + blank}");
+        var sample = r.Maps.OrderBy(m => m.Address).Take(limit).ToList();
+        Console.WriteLine("\n  first characteristics:");
+        foreach (var m in sample)
+            Console.WriteLine($"    0x{m.Address:X6} {m.Columns,3}x{m.Rows,-3} {m.CellType,-7} {m.Kind,-6} {Trunc(m.Name, 34),-34} {m.Scaling.Describe()}");
+    }
+    return 0;
+}
+
+int FindMaps(string file, int limit, string? a2lPath)
+{
+    var fw = FirmwareFile.Load(file);
+    var image = new BinaryImage(fw.Data);
+    var sw = Stopwatch.StartNew();
+    var found = MapFinder.Find(image);
+    sw.Stop();
+    Console.WriteLine($"{Path.GetFileName(file)}: {found.Count} potential maps in {sw.ElapsedMilliseconds} ms");
+    foreach (var f in found.OrderByDescending(f => f.Confidence).Take(limit))
+        Console.WriteLine($"  0x{f.Map.Address:X6} {f.Map.Columns,3}x{f.Map.Rows,-3} {f.Map.CellType,-7} {f.Confidence,3}%  axes {(f.Map.XAxis.Source == AxisSource.Image ? $"0x{f.Map.XAxis.Address:X}" : "-")}/{(f.Map.YAxis.Source == AxisSource.Image ? $"0x{f.Map.YAxis.Address:X}" : "-")}");
+
+    if (a2lPath != null)
+    {
+        // ground truth: how many found maps sit on a characteristic the A2L defines, with the same shape?
+        var known = A2lImporter.Load(a2lPath).Maps.Where(m => m.Kind != MapKind.Value).ToList();
+        var byAddr = known.ToLookup(m => m.Address);
+        int exact = 0, near = 0, shape = 0;
+        foreach (var f in found)
+        {
+            int a = f.Map.Address;
+            var candidates = known.Where(m => Math.Abs(m.Address - a) <= 64).ToList();
+            bool sameShape = candidates.Any(m => m.Columns == f.Map.Columns && m.Rows == f.Map.Rows);
+            if (byAddr[a].Any()) exact++;
+            if (candidates.Count > 0) near++;
+            if (sameShape) shape++;
+        }
+        Console.WriteLine();
+        Console.WriteLine($"Against {known.Count} curves/maps from {Path.GetFileName(a2lPath)}:");
+        Console.WriteLine($"  {found.Count} hits: {exact} at exactly a known address, {near} within 64 bytes, {shape} with a matching size");
+        Console.WriteLine($"  precision: {100.0 * shape / Math.Max(1, found.Count):0.0}% of hits are a known map of the same shape");
+    }
+    return 0;
+}
+
+static double Entropy(byte[] data)
+{
+    var counts = new int[256];
+    foreach (byte b in data) counts[b]++;
+    double e = 0, n = data.Length;
+    foreach (int c in counts)
+        if (c > 0) { double p = c / n; e -= p * Math.Log2(p); }
+    return e;
+}
+
+static string Trunc(string s, int n) => s.Length <= n ? s : s[..(n - 1)] + "…";
