@@ -42,6 +42,7 @@ switch (command)
     case "kp": return KpCommand(path, ValueOf("--rom"), limit);
     case "csv": return CsvCommand(path, limit);
     case "mapdb": return MapDbCommand(path, rest, ValueOf("--out"), ValueOf("--anchor"), ValueOf("--against"), ValueOf("--name"), limit);
+    case "script": return ScriptCommand(path, rest.FirstOrDefault(), ValueOf("--write-rom"), Has("--dry-run"), Has("--continue"));
     default: Usage(); return 2;
 }
 
@@ -62,6 +63,8 @@ void Usage()
           mapdb learn <rom> <defs> --out db.mapdb [--anchor TEXT] [--name N]
                                          learn a rule database from .kp/.a2l/.dam/.csv definitions that fit the rom
           mapdb apply <rom> db.mapdb [--against <defs>] [--limit N]
+          script <rom> <file.tfs> [--maps <defs>] [--write-rom out.bin] [--dry-run] [--continue]
+                                         run a TuneForge script over the maps of a rom
                                          apply a rule database to a rom; --against scores it on known definitions
           kp <file.kp> [--rom rom.bin] [--limit N]
                                          read a WinOLS map pack and report its maps
@@ -355,6 +358,77 @@ int DamosCommand(string damosPath, string? romPath, bool little, int limit)
                           (checkedCells > 0 ? $" ({100.0 * inRange / checkedCells:F1}%)" : ""));
     }
     return 0;
+}
+
+int ScriptCommand(string romPath, string? scriptPath, string? writeRomPath, bool dryRun, bool continueOnError)
+{
+    if (scriptPath == null) { Usage(); return 2; }
+    BinaryImage image;
+    try { image = new BinaryImage(FirmwareFile.Load(romPath).Data); }
+    catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException)
+    {
+        Console.Error.WriteLine($"{romPath}: {ex.Message}");
+        return 1;
+    }
+    var maps = new List<MapDefinition>();
+    if (ValueOf("--maps") is { } defs)
+    {
+        try { maps = LoadDefinitions(defs, image); }
+        catch (Exception ex) when (ex is FormatException or IOException or InvalidDataException)
+        {
+            Console.Error.WriteLine($"{Path.GetFileName(defs)}: {ex.Message}");
+            return 1;
+        }
+    }
+
+    var ctx = new TuneForge.Core.Scripting.ScriptContext(image, maps) { DryRun = dryRun };
+    if (File.Exists(romPath))
+    {
+        // a script may fix checksums, but only if it knows them: --layout names a .tfchk or ME7Sum .ini
+        if (ValueOf("--layout") is { } layoutPath)
+        {
+            try
+            {
+                var layout = layoutPath.EndsWith(".ini", StringComparison.OrdinalIgnoreCase)
+                    ? ChecksumLayout.FromMe7SumIni(layoutPath, image.Span, Path.GetFileNameWithoutExtension(romPath))
+                    : ChecksumLayout.Load(layoutPath);
+                ctx.Checksums.AddRange(layout.Blocks);
+            }
+            catch (Exception ex) when (ex is FormatException or IOException or InvalidDataException)
+            {
+                Console.Error.WriteLine($"{Path.GetFileName(layoutPath)}: {ex.Message}");
+                return 1;
+            }
+        }
+    }
+
+    string script;
+    try { script = File.ReadAllText(scriptPath); }
+    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+    {
+        Console.Error.WriteLine($"{scriptPath}: {ex.Message}");
+        return 1;
+    }
+
+    var result = TuneForge.Core.Scripting.MapScript.Run(script, ctx, continueOnError);
+    Console.WriteLine($"{Path.GetFileName(scriptPath)} on {Path.GetFileName(romPath)}" +
+                      $" ({maps.Count} map(s){(dryRun ? ", dry run" : "")})");
+    Console.WriteLine(result.Report());
+
+    if (writeRomPath != null && !dryRun)
+    {
+        try
+        {
+            FirmwareFile.Save(writeRomPath, image.Span, 0, FirmwareFormat.Raw);
+            Console.WriteLine($"written to {writeRomPath}");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Console.Error.WriteLine($"could not write {writeRomPath}: {ex.Message}");
+            return 1;
+        }
+    }
+    return result.Ok ? 0 : 1;
 }
 
 int MapDbCommand(string actionArg, List<string> rest, string? outPath, string? anchorText, string? againstPath,

@@ -169,6 +169,10 @@ dotnet run --project tools/TuneForge.LicenseTool -- issue --key ../licensing-key
 - **`tf-inspect`** (the verification CLI in `tools/`) gained `dam`, `layout`, `kp` and `csv`: both check a description against a ROM,
   and `dam` scores big- and little-endian reading by how many values land inside the limits the file states.
 
+- **Scripts (`.tfs`).** A line-based batch language over maps: select by name, folder, unit, kind, shape or address, then
+  `set`/`add`/`mul`/`clamp`/`interpolate`/`smooth`, `checksums verify|fix`, `export maps|rom`. Runs as one undo step in the
+  app (Miscellaneous › Run script) and as `tf-inspect script … --dry-run`. On the reference ROM one script changed 17,606
+  cells over 308 maps, corrected 7 checksum blocks, and the output re-verified 65 of 65. See [docs/scripts.md](docs/scripts.md).
 - **Map database (rules).** Learn one rule per map from any description file the engine reads (`.kp`, `.a2l`, `.dam`,
   WinOLS map list), with each position recorded relative to a software-version string found in the ROM, then apply the
   database to unknowns: Export & import › Map database. On the reference data that is 4,266 rules, all 4,266 re-found at

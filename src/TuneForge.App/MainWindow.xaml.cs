@@ -20,6 +20,7 @@ using TuneForge.Core.Compare;
 using TuneForge.Core.Import;
 using TuneForge.Core.Library;
 using TuneForge.Core.Maps;
+using TuneForge.Core.Scripting;
 using TuneForge.Core.Projects;
 
 namespace TuneForge.App;
@@ -962,6 +963,37 @@ public partial class MainWindow : Window
     /// Saves this project's definitions as a map database: one rule per map, with its position recorded relative to a
     /// text anchor found in the original so the database also fits the same software at another base address.
     /// </summary>
+    /// <summary>
+    /// Runs a TuneForge script over this version: selects maps, edits them, fixes checksums. The whole run is one undo
+    /// step, and the report lists every command, so a script that does the wrong thing can be undone and read.
+    /// </summary>
+    private void RunScript_Click(object sender, RoutedEventArgs e)
+    {
+        if (_project == null || Current == null) return;
+        var dlg = new OpenFileDialog { Filter = "TuneForge script (*.tfs)|*.tfs|All files (*.*)|*.*" };
+        if (dlg.ShowDialog(this) != true) return;
+        string script;
+        try { script = File.ReadAllText(dlg.FileName); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            MessageBox.Show(this, "Could not read the script:" + Environment.NewLine + ex.Message,
+                "Script", MessageBoxButton.OK, MessageBoxImage.Error);
+            return;
+        }
+
+        var ctx = new ScriptContext(Current.Image, _project.Maps);
+        ctx.Checksums.AddRange(_project.Checksums);
+        ScriptResult result;
+        using (History?.Begin("Run script " + Path.GetFileName(dlg.FileName)))
+        {
+            result = MapScript.Run(script, ctx);
+            if (result.Ok && result.CellsChanged > 0) OnEdited();
+        }
+        MessageBox.Show(this, result.Report(), "Script " + Path.GetFileName(dlg.FileName), MessageBoxButton.OK,
+            result.Ok ? MessageBoxImage.Information : MessageBoxImage.Warning);
+        if (result.Ok) { UpdateChecksumBadge(); Graph.InvalidateVisual(); }
+    }
+
     private void LearnMapDatabase_Click(object sender, RoutedEventArgs e)
     {
         if (_project == null) return;

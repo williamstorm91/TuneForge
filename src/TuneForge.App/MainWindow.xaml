@@ -176,6 +176,7 @@
                 <MenuItem Header="Library: choose _folder…" Click="LibFolder_Click" />
                 <Separator />
                 <MenuItem Header="_Batch processing…" Click="Batch_Click" />
+                <MenuItem Header="Run _script (.tfs)…" Click="RunScript_Click" ToolTip="Apply a batch script to this version's maps" />
                 <MenuItem Header="Checksums: _auto-detect…" Click="Checksums_Click" />
                 <MenuItem Header="Checksum _modules…" Click="ChecksumModules_Click" />
                 <Separator />
