@@ -43,6 +43,8 @@ switch (command)
     case "csv": return CsvCommand(path, limit);
     case "mapdb": return MapDbCommand(path, rest, ValueOf("--out"), ValueOf("--anchor"), ValueOf("--against"), ValueOf("--name"), limit);
     case "script": return ScriptCommand(path, rest.FirstOrDefault(), ValueOf("--write-rom"), Has("--dry-run"), Has("--continue"));
+    case "identify": return IdentifyCommand(path);
+    case "scan": return ScanCommand(path, ValueOf("--db"), ValueOf("--out"), Has("--flat"), Has("--all"));
     default: Usage(); return 2;
 }
 
@@ -63,6 +65,10 @@ void Usage()
           mapdb learn <rom> <defs> --out db.mapdb [--anchor TEXT] [--name N]
                                          learn a rule database from .kp/.a2l/.dam/.csv definitions that fit the rom
           mapdb apply <rom> db.mapdb [--against <defs>] [--limit N]
+          identify <file>                what ECU is this? family, part numbers, software strings
+          scan <folder> [--db x.mapdb] [--out report.csv] [--flat] [--all]
+                                         identify every ECU read in a folder; with --db, say which it already knows;
+                                         --all also lists .a2l/.dam/.kp/.csv description files
           script <rom> <file.tfs> [--maps <defs>] [--write-rom out.bin] [--dry-run] [--continue]
                                          run a TuneForge script over the maps of a rom
                                          apply a rule database to a rom; --against scores it on known definitions
@@ -356,6 +362,71 @@ int DamosCommand(string damosPath, string? romPath, bool little, int limit)
         }
         Console.WriteLine($"  {order,-6} byte order: {inRange:N0} of {checkedCells:N0} cells inside their stated limits" +
                           (checkedCells > 0 ? $" ({100.0 * inRange / checkedCells:F1}%)" : ""));
+    }
+    return 0;
+}
+
+int IdentifyCommand(string path)
+{
+    BinaryImage image;
+    try { image = new BinaryImage(FirmwareFile.Load(path).Data); }
+    catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException)
+    {
+        Console.Error.WriteLine($"{path}: {ex.Message}");
+        return 1;
+    }
+    var id = TuneForge.Core.Identification.EcuIdentifier.Identify(image);
+    Console.WriteLine($"{Path.GetFileName(path)}: {image.Length:N0} bytes");
+    Console.WriteLine($"  ECU        {(id.Summary.Length > 0 ? id.Summary : "(unknown)")}   confidence {id.Confidence}%");
+    if (id.PartNumbers.Count > 0) Console.WriteLine($"  part no.   {string.Join(", ", id.PartNumbers)}");
+    foreach (var s in id.Software.Take(3)) Console.WriteLine($"  software   {Trunc(s, 60)}");
+    foreach (var e in id.Evidence) Console.WriteLine($"  because    {e}");
+    if (id.Strings.Count > 0)
+    {
+        Console.WriteLine("  longest strings:");
+        foreach (var s in id.Strings.Take(6)) Console.WriteLine($"    {Trunc(s, 70)}");
+    }
+    return id.Family.Length > 0 ? 0 : 1;
+}
+
+int ScanCommand(string folder, string? dbPath, string? outPath, bool flat, bool all)
+{
+    TuneForge.Core.Maps.MapDatabase? db = null;
+    if (dbPath != null)
+    {
+        try { db = TuneForge.Core.Maps.MapDatabase.Load(dbPath); }
+        catch (Exception ex) when (ex is FormatException or IOException or InvalidDataException)
+        {
+            Console.Error.WriteLine($"{Path.GetFileName(dbPath)}: {ex.Message}");
+            return 1;
+        }
+    }
+    List<TuneForge.Core.Identification.ScannedFile> files;
+    try
+    {
+        files = TuneForge.Core.Identification.FolderScan.Run(folder, db,
+            new TuneForge.Core.Identification.FolderScan.Options { Recursive = !flat, IncludeDescriptions = all });
+    }
+    catch (DirectoryNotFoundException ex)
+    {
+        Console.Error.WriteLine(ex.Message);
+        return 1;
+    }
+
+    Console.WriteLine($"{Path.GetFullPath(folder)}: {files.Count} file(s)" +
+                      (db != null ? $", checked against \"{db.Name}\"" : ""));
+    foreach (var f in files)
+    {
+        string name = Path.GetFileName(f.Path);
+        string family = f.Identity.Family.Length > 0 ? f.Identity.Family : "?";
+        Console.WriteLine($"  {Trunc(name, 34),-34} {f.Size,10:N0}  {family,-14} " +
+                          $"{(f.Identity.PartNumbers.Count > 0 ? Trunc(f.Identity.PartNumbers[0], 14) : "-"),-14} " +
+                          $"{(db != null ? $"{f.MapsNamed} maps" : ""),-10} {Trunc(f.Note, 28)}");
+    }
+    if (outPath != null)
+    {
+        File.WriteAllText(outPath, TuneForge.Core.Identification.FolderScan.ToCsv(files, folder));
+        Console.WriteLine($"written to {outPath}");
     }
     return 0;
 }

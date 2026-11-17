@@ -169,6 +169,11 @@ dotnet run --project tools/TuneForge.LicenseTool -- issue --key ../licensing-key
 - **`tf-inspect`** (the verification CLI in `tools/`) gained `dam`, `layout`, `kp` and `csv`: both check a description against a ROM,
   and `dam` scores big- and little-endian reading by how many values land inside the limits the file states.
 
+- **Identify a read, or a whole folder of them.** `tf-inspect identify <file>` reports manufacturer, family, part numbers
+  and software strings from what the binary says about itself; `scan <folder>` does it for every ECU read in a folder and,
+  with a map database, says how many maps it already knows for each (`--out scan.csv` for a spreadsheet).
+  Miscellaneous › Scan a folder of binaries… does the same in the app. On the reference data: `8N0906018CB.bin` →
+  Bosch ME7.5 with `8N0906018CB` and `0261206795`, `ms43-base.bin` → Siemens MS43, and an unknown read is reported unknown.
 - **Scripts (`.tfs`).** A line-based batch language over maps: select by name, folder, unit, kind, shape or address, then
   `set`/`add`/`mul`/`clamp`/`interpolate`/`smooth`, `checksums verify|fix`, `export maps|rom`. Runs as one undo step in the
   app (Miscellaneous › Run script) and as `tf-inspect script … --dry-run`. On the reference ROM one script changed 17,606

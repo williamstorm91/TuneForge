@@ -92,3 +92,36 @@ report calls it.
   scaling and a note in the description, so the numbers are visible but their physical meaning comes from the source file.
 * **No rule editor yet.** WinOLS lets a rule be edited field by field with a live preview; here the file is JSON, and
   editing it by hand is supported and checked on load. A rule editor is the natural next step.
+
+## Finding files: identification and folder scan
+
+A database is only useful if you know which file to apply it to. Two commands answer that:
+
+```
+tf-inspect identify <file>            # what ECU is this?
+tf-inspect scan <folder> [--db ecu.mapdb] [--out scan.csv] [--all]
+Miscellaneous › Scan a folder of binaries…
+```
+
+Identification reads what the binary says about itself: printable strings, the type token every manufacturer embeds
+(`ME7.5`, `EDC17CP46`, `MS43`, `MJD` …) and part numbers in their printed shapes. Nothing is guessed silently: every
+claim carries the evidence that produced it, and a file nothing matches is reported as unknown rather than assigned a
+family it might not be.
+
+| Reference file | Reported | Confidence |
+| --- | --- | --- |
+| `8N0906018CB.bin` | Bosch **ME7.5**, part numbers `8N0906018CB`, `0261206795`, software `41/1/ME7.5/5/4019.XX/…` | 95 % |
+| `ms43-base.bin` | Siemens/Continental **MS43** | 88 % |
+| `gs20-base.bin` | *unknown* — its strings (`G2210_0090C0AD10`) carry no token this tool knows | 0 % |
+
+Two rules keep the part-number list honest, and both were beaten out by measurement rather than guessed:
+
+* **Vendor formats, not shapes.** `8N0906018CB` and `03L906018CG` are a 3-character platform prefix, a *function group*
+  (`906`, `907`, `997`, `145`), three digits and a suffix; Bosch numbers are ten digits in the `0260`/`0261`/`0280`/`0281`
+  ranges. A shape like "letters with six digits" also matches counters in scrambled text — MS43 offered
+  `61330037MS` and `69Y50843006`, which are not part numbers.
+* **Readable context only.** Part numbers are only taken from strings that read as text (≥ 90 % identifier characters),
+  because scrambled regions produce digit runs that pass any shape test.
+
+Scanning a folder identifies every read and, with `--db`, says how many maps that database names in each file — the
+difference between "I have this original" and "I have definitions for this original".

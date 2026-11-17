@@ -967,6 +967,32 @@ public partial class MainWindow : Window
     /// Runs a TuneForge script over this version: selects maps, edits them, fixes checksums. The whole run is one undo
     /// step, and the report lists every command, so a script that does the wrong thing can be undone and read.
     /// </summary>
+    /// <summary>
+    /// Identifies every binary in a folder. A map database is optional, and is used only when the user picks one, so the
+    /// scan answers "what are these files" without needing a database first.
+    /// </summary>
+    private void ScanFolder_Click(object sender, RoutedEventArgs e)
+    {
+        var pick = new OpenFolderDialog { Title = "Scan a folder of ECU binaries" };
+        if (pick.ShowDialog(this) != true) return;
+        MapDatabase? database = null;
+        if (MessageBox.Show(this, "Check the files against a map database as well?", "Scan folder",
+                MessageBoxButton.YesNo, MessageBoxImage.Question) == MessageBoxResult.Yes)
+        {
+            var dlg = new OpenFileDialog { Filter = "TuneForge map database (*.mapdb)|*.mapdb" };
+            if (dlg.ShowDialog(this) == true)
+            {
+                try { database = MapDatabase.Load(dlg.FileName); }
+                catch (Exception ex) when (ex is IOException or FormatException)
+                {
+                    MessageBox.Show(this, "Could not read the database:" + Environment.NewLine + ex.Message,
+                        "Scan folder", MessageBoxButton.OK, MessageBoxImage.Warning);
+                }
+            }
+        }
+        new Dialogs.FolderScanWindow(pick.FolderName, database) { Owner = this }.ShowDialog();
+    }
+
     private void RunScript_Click(object sender, RoutedEventArgs e)
     {
         if (_project == null || Current == null) return;
