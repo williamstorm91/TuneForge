@@ -60,6 +60,7 @@ public sealed class ChecksumWindow : Window
         B("Correct all", (_, _) => Fix());
         bar.Children.Add(new Separator { Width = 1, Margin = new Thickness(4, 0, 12, 0) });
         B("Auto-detect…", (_, _) => Detect()).ToolTip = "Find checksums in the unmodified original (only verified matches are offered)";
+        B("Read from ROM…", (_, _) => ReadFromRom()).ToolTip = "Build the layout from the checksum tables inside a Bosch ME7 ROM";
         B("Import layout…", (_, _) => ImportLayout()).ToolTip = "Load a TuneForge layout (.tfchk) or an ME7Sum .ini for this ECU";
         B("Save layout…", (_, _) => SaveLayout()).ToolTip = "Write these blocks as a reusable .tfchk layout";
         B("Apply preset…", (_, _) => ApplyPreset());
@@ -114,6 +115,41 @@ public sealed class ChecksumWindow : Window
     }
 
     /// <summary>
+    /// Builds the layout from the checksum tables inside a Bosch ME7 ROM: the multipoint descriptor table and the main
+    /// checksum's range table. No .ini is needed, and because the tables are found by structure rather than by their
+    /// stored values this also works on a ROM whose map data has already been edited.
+    /// </summary>
+    private void ReadFromRom()
+    {
+        var rom = _original ?? _image;
+        ChecksumLayout layout;
+        try
+        {
+            uint baseAddress = 0x00800000;
+            layout = ChecksumLayout.FromMe7Rom(rom.Span, baseAddress, "ME7 (read from the ROM)", out var found);
+
+            if (found.MultipointBlocks == 0 && found.MainStore < 0)
+            {
+                MessageBox.Show(this, "No ME7 checksum tables were found in this original.", Title, MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+        }
+        catch (Exception ex) when (ex is FormatException or System.IO.InvalidDataException)
+        {
+            MessageBox.Show(this, $"Could not read a checksum layout from this original:\n{ex.Message}", Title, MessageBoxButton.OK, MessageBoxImage.Warning);
+            return;
+        }
+
+        var results = layout.Verify(rom);
+        int ok = results.Count(r => r.IsValid), bad = results.Count - ok;
+        var details = string.Join("\n", results.Take(12).Select(r =>
+            $"{(r.IsValid ? "OK  " : "FAIL")} {r.Block.Name}  stored 0x{r.Stored:X} computed 0x{r.Calculated:X}"));
+        ReplaceOrAdd(layout.Blocks,
+            $"From the ROM's own tables: {results.Count} block(s), {ok} correct on this original" +
+            (bad > 0 ? $", {bad} wrong — this ROM's checksums are out of date (\"Correct all\" repairs them)" : "") + ":\n" + details);
+    }
+
+    /// <summary>
     /// Loads a checksum layout: a TuneForge .tfchk file, or an ME7Sum .ini whose ranges are read from the original.
     /// Only blocks that reproduce the original are offered, so a layout for another software version is caught here.
     /// </summary>
@@ -134,24 +170,24 @@ public sealed class ChecksumWindow : Window
         }
         catch (Exception ex) when (ex is System.IO.IOException or FormatException or System.IO.InvalidDataException)
         {
-            MessageBox.Show(this, "Could not read " + System.IO.Path.GetFileName(dlg.FileName) + "\n" + "{ex.Message}",
+            MessageBox.Show(this, $"Could not read {System.IO.Path.GetFileName(dlg.FileName)}\n{ex.Message}",
                 Title, MessageBoxButton.OK, MessageBoxImage.Error);
             return;
         }
         if (!layout.Fits(_image))
         {
-            MessageBox.Show(this, "'" + "{layout.Name}' is for {layout.ImageSize:N0}-byte files; this one is {_image.Length:N0} bytes:\n\nNLLines-NLThe blocks are probably for another ECU.",
+            MessageBox.Show(this, $"'{layout.Name}' is for {layout.ImageSize:N0}-byte files; this one is {_image.Length:N0} bytes:\n\nThe blocks are probably for another ECU.",
                 Title, MessageBoxButton.OK, MessageBoxImage.Warning);
             return;
         }
         var results = layout.Verify(rom);
         int ok = results.Count(r => r.IsValid), bad = results.Count - ok;
         var details = string.Join("\n", results.Take(12).Select(r =>
-            (r.IsValid ? "OK   " : "FAIL ") + r.Block.Name + "  " + r.Block.AlgorithmName + "  stored 0x" + "{r.Stored:X}" + " computed 0x" + "{r.Calculated:X}"));
+            $"{(r.IsValid ? "OK  " : "FAIL")} {r.Block.Name}  {r.Block.AlgorithmName}  stored 0x{r.Stored:X} computed 0x{r.Calculated:X}"));
         foreach (var w in layout.Warnings) details += "\n" + w;
         ReplaceOrAdd(layout.Blocks,
-            "'" + "{layout.Name}' ({layout.Family}): {results.Count} block(s), {ok} correct on this original" +
-            (bad > 0 ? ", {bad} wrong — it may be for another software version" : "") + ":\n" + details);
+            $"'{layout.Name}' ({layout.Family}): {results.Count} block(s), {ok} correct on this original" +
+            (bad > 0 ? $", {bad} wrong — it may be for another software version" : "") + ":\n" + details);
     }
 
     private void SaveLayout()
@@ -174,11 +210,11 @@ public sealed class ChecksumWindow : Window
                 ImageSize = _image.Length,
                 Blocks = [.. _blocks.Select(b => b.Clone())],
             }.Save(dlg.FileName);
-            MessageBox.Show(this, "Saved {_blocks.Count} block(s) to " + dlg.FileName + ".", Title);
+            MessageBox.Show(this, $"Saved {_blocks.Count} block(s) to {dlg.FileName}.", Title);
         }
         catch (Exception ex) when (ex is System.IO.IOException or UnauthorizedAccessException)
         {
-            MessageBox.Show(this, "Could not write the layout\n" + "{ex.Message}", Title, MessageBoxButton.OK, MessageBoxImage.Error);
+            MessageBox.Show(this, $"Could not write the layout\n{ex.Message}", Title, MessageBoxButton.OK, MessageBoxImage.Error);
         }
     }
 

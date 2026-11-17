@@ -25,7 +25,7 @@ switch (command)
     case "checksums": return Checksums(path, includeModules: !flags.Contains("--no-modules"));
     case "a2l": return A2l(path, rest.FirstOrDefault(), limit);
     case "maps": return FindMaps(path, limit, ValueOf("--a2l"), ValueOf("--kp"));
-    case "layout": return LayoutCommand(path, rest.FirstOrDefault(), ValueOf("--write"));
+    case "layout": return LayoutCommand(path, rest.FirstOrDefault(), ValueOf("--write"), Has("--scan"));
     case "dam": return DamosCommand(path, ValueOf("--rom"), Has("--little"), limit);
     case "kp": return KpCommand(path, ValueOf("--rom"), limit);
     case "csv": return CsvCommand(path, limit);
@@ -52,6 +52,8 @@ void Usage()
                                          import a DAMOS file; with --rom, check it against the image and pick a byte order
           layout <rom> <file.ini|.tfchk> [--write out.tfchk]
                                          build/load a checksum layout and verify it against the ROM
+          layout <rom> --scan [--write out.tfchk]
+                                         build the layout from the ME7 tables inside the ROM and verify it
 
         Exit code 1 = something did not verify.
         """);
@@ -328,21 +330,31 @@ int DamosCommand(string damosPath, string? romPath, bool little, int limit)
     return 0;
 }
 
-int LayoutCommand(string romPath, string? layoutPath, string? writePath)
+int LayoutCommand(string romPath, string? layoutPath, string? writePath, bool scan)
 {
-    if (layoutPath == null) { Usage(); return 2; }
+    if (layoutPath == null && !scan) { Usage(); return 2; }
     var fw = FirmwareFile.Load(romPath);
     var image = new BinaryImage(fw.Data);
     ChecksumLayout layout;
     try
     {
-        layout = layoutPath.EndsWith(".ini", StringComparison.OrdinalIgnoreCase)
-            ? ChecksumLayout.FromMe7SumIni(layoutPath, image.Span, Path.GetFileNameWithoutExtension(romPath))
-            : ChecksumLayout.Load(layoutPath);
+        if (scan)
+        {
+            layout = ChecksumLayout.FromMe7Rom(image.Span, fw.BaseAddress != 0 ? fw.BaseAddress : 0x00800000,
+                Path.GetFileNameWithoutExtension(romPath), out var found);
+            Console.WriteLine($"scanned {Path.GetFileName(romPath)}: " +
+                              $"{found.MultipointBlocks} multipoint descriptors at 0x{found.MultipointTable:X}, " +
+                              $"main ranges {(found.MainStore >= 0 ? $"stored at 0x{found.MainStore:X}" : "not found")}");
+        }
+        else if (layoutPath!.EndsWith(".ini", StringComparison.OrdinalIgnoreCase))
+        {
+            layout = ChecksumLayout.FromMe7SumIni(layoutPath, image.Span, Path.GetFileNameWithoutExtension(romPath));
+        }
+        else layout = ChecksumLayout.Load(layoutPath);
     }
     catch (Exception ex) when (ex is FormatException or InvalidDataException or IOException)
     {
-        Console.Error.WriteLine($"{Path.GetFileName(layoutPath)}: {ex.Message}");
+        Console.Error.WriteLine($"{Path.GetFileName(layoutPath ?? romPath)}: {ex.Message}");
         return 1;
     }
     Console.WriteLine($"{layout.Name}  [{layout.Family}]  from {layout.Source}");

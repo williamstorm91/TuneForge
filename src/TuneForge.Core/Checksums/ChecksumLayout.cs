@@ -178,6 +178,7 @@ public sealed class ChecksumLayout
                     Endianness = Endianness.Little,
                     // the value is the sum itself; the engine writes its inverse to ComplementAddress
                     ComplementAddress = store + 4,
+                    IncludeStoredBytes = true,
                 });
             }
         }
@@ -206,6 +207,8 @@ public sealed class ChecksumLayout
                     StoreSize = 4,
                     Endianness = Endianness.Little,
                     ComplementAddress = at + 12,
+                    // the descriptor for the block that holds this table sits inside its own range
+                    IncludeStoredBytes = true,
                 });
             }
         }
@@ -242,6 +245,137 @@ public sealed class ChecksumLayout
     /// and the range always starts on the even byte before <paramref name="start"/>.
     /// </summary>
     private static ByteRange Me7Range(int start, int end) => new(start & ~1, (end & ~1) + 2);
+
+    // ---------------- ME7, read out of the ROM itself ----------------
+
+    /// <summary>What <see cref="FromMe7Rom"/> found in a ROM.</summary>
+    public sealed record Me7Discovery(
+        int MultipointTable, int MultipointBlocks, int MainTable, int MainStore,
+        List<ByteRange> MainRanges, List<string> Notes);
+
+    /// <summary>
+    /// Builds a layout from the checksum tables inside a Bosch ME7 ROM, so no per-ECU <c>.ini</c> is needed.
+    ///
+    /// Two things are looked for, both of them structures rather than values, because a ROM whose map data has been
+    /// edited carries stale checksums and their values can never be matched:
+    ///
+    ///  * the multipoint table: the longest run of 16-byte descriptors <c>start, end, value, ~value</c> at a fixed
+    ///    stride, with both addresses inside the image and the pair complementary, ended by 0xFFFFFFFF;
+    ///  * the main checksum's table: a 16-byte window of two ranges where the first starts at the firmware base and the
+    ///    second ends at the last byte of the image. ME7 skips the calibration window in between, so exactly one such
+    ///    window exists in a ME7.5 image; the value/~value pair is then the complementary pair stored inside that gap.
+    ///
+    /// The blocks are ordered so that nested checksums are written before the checksums that cover them: multipoint
+    /// blocks in table order first, the main checksum last.
+    /// </summary>
+    public static ChecksumLayout FromMe7Rom(ReadOnlySpan<byte> rom, uint baseAddress = 0x00800000, string name = "") =>
+        FromMe7Rom(rom, baseAddress, name, out _);
+
+    public static ChecksumLayout FromMe7Rom(ReadOnlySpan<byte> rom, uint baseAddress, string name, out Me7Discovery discovery)
+    {
+        int length = rom.Length;
+        long last = baseAddress + length - 1L;
+        var notes = new List<string>();
+
+        // ---- multipoint descriptors: the longest plausible chain -------------------------------
+        int tableAt = -1, count = 0;
+        for (int o = 0; o + 16 <= length; o += 2)
+        {
+            int run = 0;
+            for (int at = o; at + 16 <= length; at += 16, run++)
+            {
+                uint start = ChecksumMath.ReadU32(rom, at, false);
+                uint end = ChecksumMath.ReadU32(rom, at + 4, false);
+                uint value = ChecksumMath.ReadU32(rom, at + 8, false);
+                uint inverse = ChecksumMath.ReadU32(rom, at + 12, false);
+                if (!Plausible(start, end) || inverse != ~value) break;
+            }
+            if (run > count) { count = run; tableAt = o; }
+            bool Plausible(uint start, uint end) =>
+                start >= baseAddress && end > start && end <= last && (end - baseAddress) < length;
+        }
+        if (count < 4) { tableAt = -1; count = 0; notes.Add("no multipoint descriptor table found"); }
+        else notes.Add($"{count} multipoint descriptors at 0x{tableAt:X}");
+
+        // ---- main checksum: two ranges, first at the base, second ending at the last byte -------
+        int mainTable = -1, mainStore = -1;
+        var mainRanges = new List<ByteRange>();
+        for (int o = 0; o + 16 <= length && mainTable < 0; o += 2)
+        {
+            uint s1 = ChecksumMath.ReadU32(rom, o, false), e1 = ChecksumMath.ReadU32(rom, o + 4, false);
+            uint s2 = ChecksumMath.ReadU32(rom, o + 8, false), e2 = ChecksumMath.ReadU32(rom, o + 12, false);
+            if (s1 != baseAddress || e2 < last - 0x2000 || e2 > last) continue;
+            if (!(s1 < e1 && e1 < s2 && s2 <= e2)) continue;
+            if ((e1 - baseAddress) >= length || (e2 - baseAddress) >= length) continue;
+            mainTable = o;
+            mainRanges.Add(Me7Range((int)(s1 - baseAddress), (int)(e1 - baseAddress)));
+            mainRanges.Add(Me7Range((int)(s2 - baseAddress), (int)(e2 - baseAddress)));
+
+            // The pair is stored inside one of the two ranges it covers, so v and ~v are part of the sum and cancel.
+            // A complementary pair is a 1-in-2^32 thing, so the ranges - 896 KB of code here - hold exactly one.
+            foreach (var r in mainRanges)
+            {
+                for (int at = r.Start & ~1; at + 8 <= r.End && mainStore < 0; at += 2)
+                {
+                    uint value = ChecksumMath.ReadU32(rom, at, false);
+                    if (value == 0 || value == 0xFFFFFFFF) continue;
+                    if (ChecksumMath.ReadU32(rom, at + 4, false) == ~value) mainStore = at;
+                }
+                if (mainStore >= 0) break;
+            }
+            if (mainStore < 0) notes.Add("the main checksum table was found but its value/~value pair was not");
+            else notes.Add($"main checksum over 0x{mainRanges[0].Start:X}-0x{mainRanges[0].End - 1:X} and " +
+                           $"0x{mainRanges[1].Start:X}-0x{mainRanges[1].End - 1:X}, stored at 0x{mainStore:X}");
+        }
+        if (mainTable < 0) notes.Add("no main checksum range table found");
+
+        if (tableAt < 0 && mainStore < 0)
+            throw new FormatException("No ME7 checksum tables found in this file: " + string.Join("; ", notes));
+
+        var layout = new ChecksumLayout
+        {
+            Name = name.Length > 0 ? name : "ME7 (from the ROM)",
+            Family = "Bosch ME7.x",
+            Source = tableAt >= 0 ? $"multipoint table at 0x{tableAt:X}" : "main range table",
+            BaseAddress = baseAddress,
+            ImageSize = length,
+        };
+        layout.Warnings.AddRange(notes);
+
+        // descriptor order is address order, so a block that contains this table is written after the values it covers
+        for (int i = 0; i < count; i++)
+        {
+            int at = tableAt + i * 16;
+            uint start = ChecksumMath.ReadU32(rom, at, false);
+            int rs = (int)(start - baseAddress), re = (int)(ChecksumMath.ReadU32(rom, at + 4, false) - baseAddress);
+            layout.Blocks.Add(new ChecksumBlock
+            {
+                Name = $"Block {i + 1} 0x{(uint)(rs + (int)baseAddress):X}-0x{(uint)(re + (int)baseAddress):X}",
+                Algorithm = ChecksumAlgorithm.Sum16Wide,
+                Ranges = [Me7Range(rs, re)],
+                StoreAddress = at + 8,
+                StoreSize = 4,
+                Endianness = Endianness.Little,
+                ComplementAddress = at + 12,
+                IncludeStoredBytes = true,
+            });
+        }
+        if (mainStore >= 0)
+            layout.Blocks.Add(new ChecksumBlock
+            {
+                Name = "Main checksum",
+                Algorithm = ChecksumAlgorithm.Sum16Wide,
+                Ranges = mainRanges,
+                StoreAddress = mainStore,
+                StoreSize = 4,
+                Endianness = Endianness.Little,
+                ComplementAddress = mainStore + 4,
+                IncludeStoredBytes = true,
+            });
+
+        discovery = new Me7Discovery(tableAt, count, mainTable, mainStore, mainRanges, notes);
+        return layout;
+    }
 
     // ---------------- file I/O ----------------
 

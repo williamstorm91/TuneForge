@@ -150,6 +150,11 @@ dotnet run --project tools/TuneForge.LicenseTool -- issue --key ../licensing-key
   one row per map with its scaling, units, limits, shape, folder and both axes; Maps › Export all maps as a WinOLS map
   list writes the same 64 columns WinOLS uses, so the file opens there. Checked against a file WinOLS wrote, and the
   round trip is covered by tests. See [docs/winols-map-list.md](docs/winols-map-list.md).
+- **Checksum layouts read out of the ROM itself (ME7.x).** Checksums › Read from ROM… (or `tf-inspect layout <rom> --scan`)
+  finds the multipoint descriptor table and the main checksum's two ranges by their structure, so no per-ECU `.ini` is
+  needed — and it works on an already-edited ROM, whose checksums are out of date by definition. On the reference 1 MB
+  8N0 906 018 CB it finds 64 blocks at 0x1FBFE plus the main pair at 0x0FFFE0, reports the 7 stale ones, and repairs them
+  so that all 65 verify, changing nothing but those 7 checksum fields. See [docs/checksum-layouts.md](docs/checksum-layouts.md).
 - **`tf-inspect`** (the verification CLI in `tools/`) gained `dam`, `layout`, `kp` and `csv`: both check a description against a ROM,
   and `dam` scores big- and little-endian reading by how many values land inside the limits the file states.
 
