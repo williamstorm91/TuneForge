@@ -1383,6 +1383,74 @@ public partial class MainWindow : Window
         AddVersion(new ProjectVersion { Name = name, Image = Current.Image.Clone(), Comment = $"Based on {Current.Name}" });
     }
 
+    /// <summary>
+    /// Inserts or removes bytes and makes the result a <b>new version</b>: every definition after the change moves with
+    /// the data, definitions inside removed bytes are dropped, and ones the change cuts through are reported instead of
+    /// being quietly relocated. The version you were working on is untouched, which is the point - a structural edit is
+    /// the one change that cannot be undone byte by byte.
+    /// </summary>
+    private void Structure_Click(object sender, RoutedEventArgs e)
+    {
+        if (_project == null || Current == null) return;
+        var dlg = new Dialogs.StructureWindow(Current.Image, _project.Maps) { Owner = this };
+        if (dlg.ShowDialog() != true) return;
+
+        int at = dlg.Offset, length = dlg.SignedLength;
+        byte[] data = length > 0
+            ? ImageStructure.Insert(Current.Image.Span, at, Enumerable.Repeat(dlg.Fill, length).ToArray())
+            : ImageStructure.Remove(Current.Image.Span, at, -length);
+
+        var moved = new List<(MapDefinition From, int To)>();
+        var removed = new List<MapDefinition>();
+        var broken = new List<MapDefinition>();
+        int unchanged = 0;
+        foreach (var map in _project.Maps)
+        {
+            var shift = ImageStructure.Shift(map.Address, map.EndAddress, at, length);
+            switch (shift.Outcome)
+            {
+                case ShiftOutcome.Moved: moved.Add((map, shift.Address)); break;
+                case ShiftOutcome.Removed: removed.Add(map); break;
+                case ShiftOutcome.Broken: broken.Add(map); break;
+                default: unchanged++; break;
+            }
+        }
+
+        string what = length > 0 ? $"insert {length} byte(s) at 0x{at:X}" : $"delete {-length} byte(s) at 0x{at:X}";
+        if (MessageBox.Show(this,
+                $"Make a new version with {what}?" + Environment.NewLine + Environment.NewLine +
+                $"{moved.Count} definition(s) move, {unchanged} stay, {removed.Count} are dropped, {broken.Count} are cut in half." +
+                (broken.Count > 0 ? Environment.NewLine + "Cut definitions are moved but marked in their description." : "") +
+                Environment.NewLine + Environment.NewLine +
+                "Definitions belong to the project, so this moves them for every version; older versions will no longer " +
+                "line up with them. Checksums must be corrected afterwards.",
+                "Insert / delete bytes", MessageBoxButton.OKCancel, MessageBoxImage.Question) != MessageBoxResult.OK) return;
+
+        // The definitions belong to the project, not to a version, so the shift is a project change and is recorded as
+        // one: undoing it restores both the addresses and the maps that were dropped.
+        RecordDefinitions(length > 0 ? "Insert bytes" : "Delete bytes", () =>
+        {
+            foreach (var (map, to) in moved) map.Address = to;
+            foreach (var map in broken)
+            {
+                map.Address = moved.First(m => m.From == map).To;
+                map.Description = (map.Description + "  [bytes inserted/removed inside this map - check it]").Trim();
+            }
+            foreach (var map in removed) _project.Maps.Remove(map);
+        });
+        _mapRows.Clear();
+        foreach (var map in _project.Maps) _mapRows.Add(new MapRow(map));
+        var version = new ProjectVersion
+        {
+            Name = $"{Current.Name} ({(length > 0 ? "insert" : "delete")} {Math.Abs(length)} @0x{at:X})",
+            Image = new BinaryImage(data),
+            Comment = $"From {Current.Name}: {what}",
+        };
+        AddVersion(version);
+        UpdateMapRowState();
+        StatusText.Text = $"New version '{version.Name}': {moved.Count} definition(s) moved, {removed.Count} dropped. Correct the checksums before exporting.";
+    }
+
     private void RenameVersion_Click(object sender, RoutedEventArgs e)
     {
         if (_project == null || Current == null || CurrentIsOriginal) return;

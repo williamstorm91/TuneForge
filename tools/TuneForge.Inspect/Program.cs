@@ -45,6 +45,7 @@ switch (command)
     case "script": return ScriptCommand(path, rest.FirstOrDefault(), ValueOf("--write-rom"), Has("--dry-run"), Has("--continue"));
     case "xdf": return XdfCommand(rest, path, ValueOf("--out"));
     case "a2lexport": return A2lExportCommand(path, ValueOf("--out"), ValueOf("--rom"));
+    case "structure": return StructureCommand(path, ValueOf("--insert"), ValueOf("--delete"), ValueOf("--fill"), ValueOf("--out"));
     case "identify": return IdentifyCommand(path);
     case "scan": return ScanCommand(path, ValueOf("--db"), ValueOf("--out"), Has("--flat"), Has("--all"));
     default: Usage(); return 2;
@@ -69,6 +70,8 @@ void Usage()
           mapdb apply <rom> db.mapdb [--against <defs>] [--limit N]
           mapdb bulk <folder> db.mapdb --out <dir> [--combined]
                                          apply a database to every read in a folder, writing a map list per file
+          structure <rom> (--insert 0xOFF:0xLEN | --delete 0xOFF:0xLEN) [--fill 0xFF] --out new.bin
+                                         insert or remove bytes, shifting every address after them
           a2lexport <defs> --out file.a2l [--rom rom.bin]
                                          write definitions as an ASAM MCD-2 MC (A2L) file
           xdf <defs> --out file.xdf [--rom rom.bin]
@@ -371,6 +374,67 @@ int DamosCommand(string damosPath, string? romPath, bool little, int limit)
         Console.WriteLine($"  {order,-6} byte order: {inRange:N0} of {checkedCells:N0} cells inside their stated limits" +
                           (checkedCells > 0 ? $" ({100.0 * inRange / checkedCells:F1}%)" : ""));
     }
+    return 0;
+}
+
+int StructureCommand(string romPath, string? insertSpec, string? deleteSpec, string? fillSpec, string? outPath)
+{
+    if ((insertSpec == null) == (deleteSpec == null) || outPath == null) { Usage(); return 2; }
+    BinaryImage image;
+    try { image = new BinaryImage(FirmwareFile.Load(romPath).Data); }
+    catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException)
+    {
+        Console.Error.WriteLine($"{romPath}: {ex.Message}");
+        return 1;
+    }
+
+    static (int At, int Length) Parse(string spec)
+    {
+        var parts = spec.Split(':');
+        if (parts.Length != 2) throw new FormatException($"{spec}: expected offset:length");
+        static int Num(string s) => s.StartsWith("0x", StringComparison.OrdinalIgnoreCase)
+            ? int.Parse(s.AsSpan(2), System.Globalization.NumberStyles.HexNumber)
+            : int.Parse(s);
+        return (Num(parts[0]), Num(parts[1]));
+    }
+
+    byte[] data;
+    int at, signedLength;
+    try
+    {
+        if (insertSpec != null)
+        {
+            (at, int length) = Parse(insertSpec);
+            byte fill = fillSpec == null ? (byte)0xFF : (byte)(fillSpec.StartsWith("0x", StringComparison.OrdinalIgnoreCase)
+                ? int.Parse(fillSpec.AsSpan(2), System.Globalization.NumberStyles.HexNumber) : int.Parse(fillSpec));
+            data = ImageStructure.Insert(image.Span, at, Enumerable.Repeat(fill, length).ToArray());
+            signedLength = length;
+        }
+        else
+        {
+            (at, int length) = Parse(deleteSpec!);
+            data = ImageStructure.Remove(image.Span, at, length);
+            signedLength = -length;
+        }
+    }
+    catch (Exception ex) when (ex is FormatException or ArgumentOutOfRangeException or OverflowException)
+    {
+        Console.Error.WriteLine(ex.Message);
+        return 1;
+    }
+
+    try
+    {
+        FirmwareFile.Save(outPath, data, 0, FirmwareFormat.Raw);
+    }
+    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+    {
+        Console.Error.WriteLine($"{outPath}: {ex.Message}");
+        return 1;
+    }
+    Console.WriteLine($"{Path.GetFileName(romPath)}: {image.Length:N0} -> {data.Length:N0} bytes " +
+                      $"({(signedLength > 0 ? "insert" : "delete")} {Math.Abs(signedLength)} at 0x{at:X}); written to {outPath}");
+    Console.WriteLine("  Addresses after the change move by the same amount; definitions are shifted when a map file is applied.");
     return 0;
 }
 

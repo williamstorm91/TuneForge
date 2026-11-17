@@ -95,6 +95,7 @@
                 <MenuItem Header="_New version from current…" Click="NewVersion_Click" />
                 <MenuItem Header="Re_name version…" Click="RenameVersion_Click" />
                 <MenuItem Header="_Delete version" Click="DeleteVersion_Click" />
+                <MenuItem Header="Insert / delete bytes (as new version)…" Click="Structure_Click" ToolTip="Shift every address after the change; the current version is kept" />
                 <Separator />
                 <MenuItem Header="Map _properties…" InputGestureText="F2" Click="EditMap_Click" />
                 <MenuItem Header="Du_plicate map" Click="DuplicateMap_Click" />
