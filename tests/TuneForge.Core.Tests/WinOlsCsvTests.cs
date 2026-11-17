@@ -130,8 +130,8 @@ public class WinOlsCsvTests
     [Fact]
     public void ReadsTheSampleFileFromTheReferenceData()
     {
-        string path = Path.Combine([AppContext.BaseDirectory, "..", "..", "..", "..", "..", "testdata", "external", "winolscsv", "sample.csv"]);
-        if (!File.Exists(path)) return;
+        string? path = ReferenceData.File("winolscsv", "sample.csv");
+        if (path == null) return;
         var r = WinOlsCsv.Load(path);
         Assert.Equal(2, r.Maps.Count);
         Assert.Equal(["TSTA", "TSTB"], r.Maps.Select(m => m.Name));

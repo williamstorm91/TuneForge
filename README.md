@@ -98,7 +98,12 @@ dotnet run --project tools/TuneForge.LicenseTool -- issue --key ../licensing-key
 - **A2L import:**
   - `RAT_FUNC` of any form (for example 1/x), `TAB_INTP` / `TAB_NOINTP` through `COMPU_TAB`, and `TAB_VERB` shown as raw numbers;
   - axis point counts stored in the binary (`NO_AXIS_PTS_X/Y`) are read from the original, so maps get their real size and the values behind a short axis land at the right address;
-  - `STATIC_RECORD_LAYOUT` (space reserved for the maximum size).
+  - `STATIC_RECORD_LAYOUT` (space reserved for the maximum size);
+  - maps stored `COLUMN_DIR` (column-major) are turned so that the fast-varying axis is horizontal, which is how the
+    DAMOS and map-pack readers already present the same table. Bosch's ME7 A2Ls mark all their maps column-major and
+    list the row axis first, so without this a table imported from the A2L showed up transposed against the same table
+    imported from a map pack: on the reference data that was 165 of 197 shape differences, and it is now 0 of 3,981
+    shared maps (3,949 agree). `AxisOrder.YFirst` covers files that list the row axis first without the flag.
 - **Map finder without count fields.** Two new passes:
   - *data only*: blocks that are smooth in two dimensions with a jump at every row end. Rising values of the right length just in front are used as the axes. Smooth 1-D data (ramps, long curves) is not taken for a map, and 8-bit tables are not misread as 16-bit;
   - *axes without counts*: `[axis][axis][values]`.
@@ -152,9 +157,11 @@ dotnet run --project tools/TuneForge.LicenseTool -- issue --key ../licensing-key
 1. Built-in presets for specific ECU families, made and verified from real customer originals (the detector plus "Save as preset" is the workflow for building them)
 2. Code signing certificate for the exe and MSI (stops SmartScreen warnings), online activation and licence revocation
 4. Map finder: measured against a WinOLS pack for the same ROM (`tf-inspect maps <rom> --kp <pack>`) it puts 63% of its
-   hits on a real map and finds 35% of the maps that are at least 4×4 with the right shape. The shortfall is structural:
-   822 of the 1,143 records with four or more cells are axis series and flat curves with no count field to anchor on, and
-   two-dimensional tables usually sit on shared axes stored elsewhere (DAMOS types 7/8). The next step is a pass for
-   value blocks that follow an axis-point series, and automatic scaling recognition (rpm, load, temperature axes).
+   hits on a real map. Of the 295 two-dimensional maps in that pack it finds 90 at the right address but only 56 with
+   the right shape: the values block is located, and then the row and column lengths are guessed wrong, because a ME7
+   table's axes are shared axis-point series stored elsewhere (DAMOS types 7/8) instead of a count in front of the
+   values. Most of the rest of the pack is 1×N axis series with no count field to anchor on. Raising the shape figure is
+   the next pass: follow an axis-point series to the values block, and recognise rpm/load/temperature axes so a shape
+   can be proposed rather than guessed. `MapFinderQualityTests` holds both figures as floors.
 5. A2L: more record-layout variants (`ALTERNATE_*`, `SRC_ADDR_*`); editing text-labelled values from a list
 6. Dockable/floating panels, multi-map compare

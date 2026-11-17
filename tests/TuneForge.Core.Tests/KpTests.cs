@@ -125,8 +125,8 @@ public class KpTests
     [Fact]
     public void ReadsARealWinolsPack()
     {
-        string path = Path.Combine([AppContext.BaseDirectory, "..", "..", "..", "..", "..", "testdata", "external", "kp", "8N0906018CB.kp"]);
-        if (!File.Exists(path)) return;
+        string? path = ReferenceData.File("kp", "8N0906018CB.kp");
+        if (path == null) return;
 
         var pack = KpReader.Load(path, new KpReader.Options { ImageLength = 0x100000 });
         Assert.Equal(292, pack.HeaderId);
@@ -146,6 +146,37 @@ public class KpTests
         // 16-bit LoHi data, from the pack's own data organisation field.
         var sixteenBit = pack.Maps.First(m => m.CellType == CellType.UInt16);
         Assert.Equal(Endianness.Little, sixteenBit.Endianness);
+    }
+
+    /// <summary>
+    /// The A2L and the map pack in the external reference data describe two calibration versions of one ECU (8N0 906
+    /// 018 BB and CB), so their addresses differ - but every map both of them define has to come out the same way round.
+    /// This is what catches a reader that transposes rows and columns, which no single-file test can see: the A2L's
+    /// number of points per axis and the pack's column and row counts have to agree, and none may be the other's swap.
+    /// </summary>
+    [Fact]
+    public void TheA2lAndTheMapPackAgreeOnEveryShapeTheyShare()
+    {
+        string? a2l = ReferenceData.ExistingFile("a2l", "8N0906018BB-0002.A2L");
+        string? kp = ReferenceData.File("kp", "8N0906018CB.kp");
+        if (a2l == null || kp == null) return;
+
+        var imported = A2lImporter.Load(a2l);
+        var pack = KpReader.Load(kp, new KpReader.Options { ImageLength = 0x100000 });
+        var byName = pack.Maps.GroupBy(m => m.Name).ToDictionary(g => g.Key, g => g.First());
+
+        int compared = 0, agree = 0, transposed = 0;
+        foreach (var map in imported.Maps)
+        {
+            if (!byName.TryGetValue(map.Name, out var other)) continue;
+            compared++;
+            if (map.Columns == other.Columns && map.Rows == other.Rows) agree++;
+            else if (map.Columns == other.Rows && map.Rows == other.Columns) transposed++;
+        }
+
+        Assert.True(compared > 3900, $"{compared} maps in both sources");
+        Assert.True(agree > compared * 0.98, $"{agree} of {compared} agree");
+        Assert.Equal(0, transposed);
     }
 
     /// <summary>Writes the smallest pack the reader accepts: header, project, one zip entry and the map records.</summary>

@@ -26,6 +26,24 @@ public static class A2lImporter
         /// so maps get their actual size and the elements behind a short axis land at the right address.
         /// </summary>
         public BinaryImage? Image { get; set; }
+
+        /// <summary>
+        /// Which AXIS_DESCR of a MAP is the X (column) axis. ASAM says the first one, and that is what
+        /// <see cref="AxisOrder.XFirst"/> does. Bosch's ME7 files list the row axis first, so <see cref="AxisOrder.Auto"/>
+        /// measures the file's own data (with <see cref="Image"/>) and follows whichever reading puts the fast-varying
+        /// cells inside a row. Without an image there is nothing to measure and the standard order is used.
+        /// </summary>
+        public AxisOrder AxisOrder { get; set; } = AxisOrder.Auto;
+    }
+
+    public enum AxisOrder
+    {
+        /// <summary>Decide from the data when an image is available, otherwise X first.</summary>
+        Auto,
+        /// <summary>First AXIS_DESCR is the X axis — the order the ASAM standard specifies.</summary>
+        XFirst,
+        /// <summary>First AXIS_DESCR is the Y (row) axis — the order Bosch's ME7 A2Ls are written in.</summary>
+        YFirst,
     }
 
     private sealed record Layout(CellType FncType, bool ColumnMajor, CellType? AxisXType, CellType? AxisYType,
@@ -42,6 +60,18 @@ public static class A2lImporter
     public static ImportResult Parse(string text, Options? options = null)
     {
         options ??= new Options();
+        var container = new TurnCounter();
+        var result = ParseCore(text, options, options.AxisOrder == AxisOrder.YFirst ? AxisOrder.YFirst : AxisOrder.XFirst, container);
+        if (options.AxisOrder == AxisOrder.Auto && container.Turned > 0)
+            result.Warnings.Insert(0,
+                $"{container.Turned} of {container.Turned + container.Kept} two-dimensional characteristics are stored " +
+                "column-major (COLUMN_DIR); they are shown with the fast-varying axis horizontal, as the DAMOS and map " +
+                "pack readers present the same maps.");
+        return result;
+    }
+
+    private static ImportResult ParseCore(string text, Options options, AxisOrder order, TurnCounter container)
+    {
         var result = new ImportResult();
         var root = Block.ParseAll(Tokenize(text));
 
@@ -90,21 +120,30 @@ public static class A2lImporter
                     Max = ParseDoubleOrNull(ch.Arg(8)),
                 };
 
+                // Which AXIS_DESCR holds the X axis. The standard says the first one; a file that lists its row axis
+                // first (Bosch's ME7 A2Ls do, following DAMOS) can be told so explicitly.
                 var axes = ch.Children.Where(c => c.Keyword == "AXIS_DESCR").ToList();
+                bool rowAxisFirst = type == "MAP" && order == AxisOrder.YFirst;
+                int xDesc = rowAxisFirst ? 1 : 0, yDesc = rowAxisFirst ? 0 : 1;
+
+                int axX = 1, axY = 1;                       // points along the A2L's X and Y axis
                 switch (type)
                 {
                     case "VALUE":
                         break;
                     case "VAL_BLK":
                         var dims = (ch.FindArgs("MATRIX_DIM") ?? ch.FindArgs("NUMBER") ?? ["1"]).Select(a => (int)ParseLong(a)).Where(d => d > 0).ToList();
-                        map.Columns = dims.Count > 0 ? dims[0] : 1;
-                        map.Rows = dims.Count > 1 ? dims[1] : 1;
+                        axX = dims.Count > 0 ? dims[0] : 1;
+                        axY = dims.Count > 1 ? dims[1] : 1;
                         break;
                     case "CURVE":
+                        if (axes.Count < 1) throw new FormatException("CURVE without an AXIS_DESCR");
+                        axX = (int)ParseLong(axes[0].Arg(3));
+                        break;
                     case "MAP":
-                        if (axes.Count < (type == "MAP" ? 2 : 1)) throw new FormatException($"{type} without enough AXIS_DESCR");
-                        map.Columns = (int)ParseLong(axes[0].Arg(3));
-                        if (type == "MAP") map.Rows = (int)ParseLong(axes[1].Arg(3));
+                        if (axes.Count < 2) throw new FormatException("MAP without two AXIS_DESCR");
+                        axX = (int)ParseLong(axes[xDesc].Arg(3));
+                        axY = (int)ParseLong(axes[yDesc].Arg(3));
                         break;
                     default:
                         result.Warnings.Add($"'{name}': type {type} not supported, skipped.");
@@ -112,7 +151,7 @@ public static class A2lImporter
                 }
 
                 int baseAddr = checked((int)(address - offset));
-                int maxX = map.Columns, maxY = map.Rows;
+                int maxX = axX, maxY = axY;
 
                 // Actual axis sizes stored in the image (NO_AXIS_PTS_X/Y). Their own offsets never depend on the sizes
                 // as long as the counts come first, which is how ECUs lay them out; iterate once to be safe.
@@ -120,23 +159,49 @@ public static class A2lImporter
                 {
                     for (int pass = 0; pass < 2; pass++)
                     {
-                        var o = RecordOffsets(layout, layout.Static ? maxX : map.Columns, layout.Static ? maxY : map.Rows);
+                        var o = RecordOffsets(layout, layout.Static ? maxX : axX, layout.Static ? maxY : axY);
                         if (ReadCount(img, layout, "NO_AXIS_PTS_X", baseAddr + o.GetValueOrDefault("NO_AXIS_PTS_X"), map.Endianness, maxX) is int nx)
-                            map.Columns = nx;
+                            axX = nx;
                         if (type == "MAP" && ReadCount(img, layout, "NO_AXIS_PTS_Y", baseAddr + o.GetValueOrDefault("NO_AXIS_PTS_Y"), map.Endianness, maxY) is int ny)
-                            map.Rows = ny;
+                            axY = ny;
                     }
-                    if (layout.Static && map.Rows > 1 && map.Columns > 1 && (map.Columns != maxX || map.Rows != maxY))
-                        result.Warnings.Add($"'{name}': static record layout with {map.Columns}x{map.Rows} of {maxX}x{maxY} used; values beyond the first row may be misplaced.");
+                    if (layout.Static && axY > 1 && axX > 1 && (axX != maxX || axY != maxY))
+                        result.Warnings.Add($"'{name}': static record layout with {axX}x{axY} of {maxX}x{maxY} used; values beyond the first row may be misplaced.");
                 }
 
                 // Element offsets inside the record (counts, inline axis points, values) in RECORD_LAYOUT position order.
-                var offsets = RecordOffsets(layout, layout.Static ? maxX : map.Columns, layout.Static ? maxY : map.Rows);
+                var offsets = RecordOffsets(layout, layout.Static ? maxX : axX, layout.Static ? maxY : axY);
                 map.Address = baseAddr + offsets.GetValueOrDefault("FNC_VALUES");
-                if (axes.Count > 0)
-                    map.XAxis = ReadAxis(axes[0], layout.AxisXType, baseAddr + offsets.GetValueOrDefault("AXIS_PTS_X"), map.Endianness, compus, axisPts, layouts, offset, result, name);
-                if (axes.Count > 1 && type == "MAP")
-                    map.YAxis = ReadAxis(axes[1], layout.AxisYType, baseAddr + offsets.GetValueOrDefault("AXIS_PTS_Y"), map.Endianness, compus, axisPts, layouts, offset, result, name);
+                var axisX = axes.Count > 0
+                    ? ReadAxis(axes[xDesc], layout.AxisXType, baseAddr + offsets.GetValueOrDefault("AXIS_PTS_X"),
+                        map.Endianness, compus, axisPts, layouts, offset, result, name)
+                    : null;
+                var axisY = type == "MAP" && axes.Count > 1
+                    ? ReadAxis(axes[yDesc], layout.AxisYType, baseAddr + offsets.GetValueOrDefault("AXIS_PTS_Y"),
+                        map.Endianness, compus, axisPts, layouts, offset, result, name)
+                    : null;
+
+                // Present every map the same way round: rows are the slow axis, columns the fast one. A column-major
+                // record has its Y index varying fastest, so it is shown turned - which is how the DAMOS and map pack
+                // readers already present the identical map, and what makes two sources of one ECU line up.
+                bool turn = options.AxisOrder == AxisOrder.Auto && layout.ColumnMajor && axX > 1 && axY > 1;
+                if (turn)
+                {
+                    map.Columns = axY;
+                    map.Rows = axX;
+                    map.ColumnMajor = false;
+                    map.XAxis = axisY ?? new AxisDefinition();
+                    if (axisX != null) map.YAxis = axisX;
+                    container.Turned++;
+                }
+                else
+                {
+                    map.Columns = axX;
+                    map.Rows = axY;
+                    if (axisX != null) map.XAxis = axisX;
+                    if (axisY != null) map.YAxis = axisY;
+                    if (axX > 1 && axY > 1) container.Kept++;
+                }
                 if (options.ImageLength > 0 && map.EndAddress > options.ImageLength)
                     result.Warnings.Add($"'{name}' (0x{map.Address:X}) lies outside the image.");
                 result.Maps.Add(map);
@@ -148,6 +213,13 @@ public static class A2lImporter
         }
         if (offset != 0) result.Warnings.Insert(0, $"A2L addresses rebased by -0x{offset:X}.");
         return result;
+    }
+
+    /// <summary>Counts how many two-dimensional maps were turned, for the one warning that explains it.</summary>
+    private sealed class TurnCounter
+    {
+        public int Turned;
+        public int Kept;
     }
 
     /// <summary>Byte offset of each record element (FNC_VALUES, AXIS_PTS_X …), laid out in position order.</summary>

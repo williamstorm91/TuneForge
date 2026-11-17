@@ -324,9 +324,6 @@ public class DamosTests
         Assert.Contains(r.Warnings, w => w.Contains("little-endian"));
     }
 
-    private static string ExternalFile(params string[] parts) =>
-        Path.Combine([AppContext.BaseDirectory, "..", "..", "..", "..", "..", "testdata", "external", .. parts]);
-
     /// <summary>
     /// The real Bosch DAMOS pack from the external reference data (not part of the repository, so this passes without
     /// it). The expected values are the ones worked out from the file by hand: 4475 records, 4469 with a shape, and
@@ -335,8 +332,8 @@ public class DamosTests
     [Fact]
     public void ReadsARealBoschDamosFile()
     {
-        string path = ExternalFile("damos", "8D0907551M-0002.dam");
-        if (!File.Exists(path)) return;
+        string? path = ReferenceData.File("damos", "8D0907551M-0002.dam");
+        if (path == null) return;
 
         var options = new DamosReader.Options { ImageLength = 0x100000 };
         var r = DamosReader.Load(path, options);

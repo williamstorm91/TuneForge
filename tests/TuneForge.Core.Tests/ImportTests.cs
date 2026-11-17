@@ -257,16 +257,32 @@ public class ImportTests
         Assert.Equal(3, curve.Columns);
         Assert.Equal(0x104, curve.Address);
 
+        // The record layout is column-major, so the map is presented turned: rows are the slow-varying A2L X axis and
+        // columns the fast-varying Y axis. The bytes touched are the same either way - only the presentation changes.
         var map = r.Maps.Single(m => m.Name == "SHORTMAP");
-        Assert.Equal((4, 2), (map.Columns, map.Rows));
-        Assert.Equal(0x202, map.XAxis.Address);
-        Assert.Equal(0x206, map.YAxis.Address);
+        Assert.Equal((2, 4), (map.Columns, map.Rows));
+        Assert.Equal(0x206, map.XAxis.Address);
+        Assert.Equal(0x202, map.YAxis.Address);
         Assert.Equal(0x208, map.Address);
-        Assert.True(map.ColumnMajor);
+        Assert.False(map.ColumnMajor);
+        for (int row = 0; row < map.Rows; row++)
+            for (int col = 0; col < map.Columns; col++)
+                Assert.Equal(0x208 + row * map.Columns + col, map.CellOffset(row, col));
+
+        // The standard reading, with the A2L's own X axis as the columns, is one option away and addresses the same bytes.
+        var asWritten = A2lImporter.Parse(A2lNonLinear, new A2lImporter.Options
+        {
+            ImageLength = img.Length, Image = img, AxisOrder = A2lImporter.AxisOrder.XFirst,
+        }).Maps.Single(m => m.Name == "SHORTMAP");
+        Assert.Equal((4, 2), (asWritten.Columns, asWritten.Rows));
+        Assert.True(asWritten.ColumnMajor);
+        for (int row = 0; row < asWritten.Rows; row++)
+            for (int col = 0; col < asWritten.Columns; col++)
+                Assert.Equal(map.CellOffset(col, row), asWritten.CellOffset(row, col));
 
         // without the image the maximum sizes are used
         var noImg = A2lImporter.Parse(A2lNonLinear).Maps.Single(m => m.Name == "SHORTMAP");
-        Assert.Equal((8, 6, 0x200 + 2 + 8 + 6), (noImg.Columns, noImg.Rows, noImg.Address));
+        Assert.Equal((6, 8, 0x200 + 2 + 8 + 6), (noImg.Columns, noImg.Rows, noImg.Address));
     }
 
     [Fact]
