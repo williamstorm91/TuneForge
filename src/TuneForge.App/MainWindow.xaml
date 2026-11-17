@@ -185,6 +185,7 @@
                 <MenuItem Header="Library: _add current version…" Click="LibAdd_Click" />
                 <MenuItem Header="Library: _manage…" Click="LibManage_Click" />
                 <MenuItem Header="Library: choose _folder…" Click="LibFolder_Click" />
+                <MenuItem Header="Search maps across _projects…" Click="SearchProjects_Click" ToolTip="Find a map definition in every .tfp project in a folder" />
                 <Separator />
                 <MenuItem Header="_Customers…" Click="Customers_Click" ToolTip="The customer book: contact details for the files you tune" />
                 <MenuItem Header="_Batch processing…" Click="Batch_Click" />

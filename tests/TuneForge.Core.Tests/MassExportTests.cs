@@ -52,7 +52,7 @@ public class MassExportTests
         {
             var result = MassExport.Run(project, dir);
 
-            Assert.Equal(0, result.Warnings.Count);
+            Assert.Empty(result.Warnings);
             // Project.FromBinary creates the original and one empty version; the test adds two tunes
             Assert.Equal(4, result.Versions.Count);
             Assert.Equal(4, result.Written);

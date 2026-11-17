@@ -42,7 +42,7 @@ public class A2lExportTests
     {
         string text = A2lExporter.Format(Maps(), new A2lImporter.Options() is var _ ? new A2lExporter.Options { Ecu = "ME7.5" } : null!);
         var back = A2lImporter.Parse(text, WithImage());
-        Assert.Empty(back.Warnings.Where(w => w.Contains("skipped")));
+        Assert.DoesNotContain(back.Warnings, w => w.Contains("skipped"));
 
         foreach (var original in Maps())
         {

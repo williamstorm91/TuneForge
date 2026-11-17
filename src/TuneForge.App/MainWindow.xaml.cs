@@ -21,6 +21,7 @@ using TuneForge.Core.Import;
 using TuneForge.Core.Library;
 using TuneForge.Core.Maps;
 using TuneForge.Core.Export;
+using TuneForge.Core.Projects;
 using TuneForge.Core.Scripting;
 using TuneForge.Core.Projects;
 
@@ -1432,6 +1433,63 @@ public partial class MainWindow : Window
     /// Opens the customer book. With a project open, a customer can be chosen for it, which sets the project's customer
     /// name - the project stores the name only, so it stays readable when the book is not there.
     /// </summary>
+    /// <summary>
+    /// Searches the map definitions of every `.tfp` project in a folder: "which of my originals already defines KFMIOP".
+    /// A hit can be opened as a project, which is the point - the answer is only useful if it takes you to the file.
+    /// </summary>
+    private void SearchProjects_Click(object sender, RoutedEventArgs e)
+    {
+        var folder = new OpenFolderDialog { Title = "Folder with .tfp projects" };
+        if (folder.ShowDialog(this) != true) return;
+        string? query = InputWindow.Ask(this, "Search map definitions", "Name, folder, description or unit (empty for all)", "");
+        if (query == null) return;
+
+        ProjectSearchResult result;
+        try { result = ProjectSearch.InFolder(folder.FolderName, query); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or DirectoryNotFoundException)
+        {
+            MessageBox.Show(this, "Could not search:" + Environment.NewLine + ex.Message, "Search projects",
+                MessageBoxButton.OK, MessageBoxImage.Error);
+            return;
+        }
+        if (result.Warnings.Count > 0)
+            StatusText.Text = $"{result.Warnings.Count} project(s) could not be read.";
+
+        var window = new Window
+        {
+            Title = $"{result.Hits.Count} map(s) in {result.FilesWithHits} project(s) — \"{query}\"",
+            Width = 900,
+            Height = 480,
+            Owner = this,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            ShowInTaskbar = false,
+        };
+        var list = new ListView();
+        var view = new System.Windows.Controls.GridView();
+        foreach (var (header, binding, width) in new[]
+                 {
+                     ("Project", "Project", 180.0), ("Map", "MapName", 200.0), ("Where", "Where", 140.0),
+                     ("Unit", "Unit", 90.0), ("File", "File", 260.0),
+                 })
+            view.Columns.Add(new System.Windows.Controls.GridViewColumn
+            {
+                Header = header, Width = width, DisplayMemberBinding = new System.Windows.Data.Binding(binding),
+            });
+        list.View = view;
+        list.ItemsSource = result.Hits.Select(h => new
+        {
+            h.Project, MapName = h.Map.Name, h.Where, h.Map.Unit, File = System.IO.Path.GetFileName(h.Path), h.Path,
+        }).ToList();
+        list.MouseDoubleClick += (_, _) =>
+        {
+            if (list.SelectedItem is not { } item) return;
+            var path = item.GetType().GetProperty("Path")?.GetValue(item) as string;
+            if (path != null) { window.Close(); OpenAny(path); }
+        };
+        window.Content = list;
+        window.ShowDialog();
+    }
+
     private void Customers_Click(object sender, RoutedEventArgs e)
     {
         var window = new Dialogs.CustomerWindow(_project?.Info.Customer) { Owner = this };

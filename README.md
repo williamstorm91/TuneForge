@@ -169,6 +169,9 @@ dotnet run --project tools/TuneForge.LicenseTool -- issue --key ../licensing-key
 - **`tf-inspect`** (the verification CLI in `tools/`) gained `dam`, `layout`, `kp` and `csv`: both check a description against a ROM,
   and `dam` scores big- and little-endian reading by how many values land inside the limits the file states.
 
+- **Search maps across projects.** Miscellaneous › Search maps across projects finds a definition (name, folder,
+  description or unit) in every `.tfp` project under a folder, and opens the project on a double-click. A damaged project
+  is reported and skipped, so one bad file cannot hide three hundred good ones.
 - **Mass export.** Export & import › Export all versions writes every version in one run, in the source's own format,
   with checksums corrected, plus a CSV and HTML index naming what changed in each file — the hand-over a customer gets.
   A version whose checksums cannot be corrected is still written and says so in the index, because a file that lies about

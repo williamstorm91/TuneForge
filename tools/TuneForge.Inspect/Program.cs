@@ -47,6 +47,7 @@ switch (command)
     case "a2lexport": return A2lExportCommand(path, ValueOf("--out"), ValueOf("--rom"));
     case "structure": return StructureCommand(path, ValueOf("--insert"), ValueOf("--delete"), ValueOf("--fill"), ValueOf("--out"));
     case "translate": return TranslateCommand(path, rest, ValueOf("--glossary"), ValueOf("--out"), ValueOf("--write-glossary"), limit);
+    case "search": return SearchProjectsCommand(path, rest.FirstOrDefault() ?? "", Has("--flat"), limit);
     case "identify": return IdentifyCommand(path);
     case "scan": return ScanCommand(path, ValueOf("--db"), ValueOf("--out"), Has("--flat"), Has("--all"));
     default: Usage(); return 2;
@@ -71,6 +72,8 @@ void Usage()
           mapdb apply <rom> db.mapdb [--against <defs>] [--limit N]
           mapdb bulk <folder> db.mapdb --out <dir> [--combined]
                                          apply a database to every read in a folder, writing a map list per file
+          search <folder> [query] [--flat] [--limit N]
+                                         find map definitions across .tfp projects in a folder
           translate <defs> [--glossary file.csv] [--out translated.csv] [--write-glossary builtin.csv]
                                          translate map texts; without --glossary the built-in German one is used
           structure <rom> (--insert 0xOFF:0xLEN | --delete 0xOFF:0xLEN) [--fill 0xFF] --out new.bin
@@ -377,6 +380,25 @@ int DamosCommand(string damosPath, string? romPath, bool little, int limit)
         Console.WriteLine($"  {order,-6} byte order: {inRange:N0} of {checkedCells:N0} cells inside their stated limits" +
                           (checkedCells > 0 ? $" ({100.0 * inRange / checkedCells:F1}%)" : ""));
     }
+    return 0;
+}
+
+int SearchProjectsCommand(string folder, string query, bool flat, int limit)
+{
+    TuneForge.Core.Projects.ProjectSearchResult result;
+    try
+    {
+        result = TuneForge.Core.Projects.ProjectSearch.InFolder(folder, query, recursive: !flat, limit: limit);
+    }
+    catch (DirectoryNotFoundException ex)
+    {
+        Console.Error.WriteLine(ex.Message);
+        return 1;
+    }
+    foreach (var warning in result.Warnings) Console.Error.WriteLine($"  ! {warning}");
+    Console.WriteLine($"{result.Hits.Count} hit(s) in {result.FilesWithHits} of {result.FilesScanned} project(s)" +
+                      (query.Length > 0 ? $" for \"{query}\"" : ""));
+    Console.WriteLine(TuneForge.Core.Projects.ProjectSearch.ToTable(result));
     return 0;
 }
 
