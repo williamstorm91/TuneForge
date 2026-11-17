@@ -35,7 +35,9 @@ public static class ProjectFile
         List<VersionEntry> Versions,
         List<MapDefinition> Maps,
         List<ChecksumBlock> Checksums,
-        List<Bookmark>? Bookmarks = null);
+        List<Bookmark>? Bookmarks = null,
+        uint BaseAddress = 0,
+        FirmwareFormat SourceFormat = FirmwareFormat.Raw);
 
     public static void Save(Project project, string path)
     {
@@ -53,7 +55,7 @@ public static class ProjectFile
             .Select(v => new VersionEntry(v.Id, v.Name, v.Comment, v.Created, $"versions/{v.Id:N}.bin", v.Image.Sha256()))
             .ToList();
         var manifest = new Manifest(FormatVersion, project.Name, project.Info, project.Created, project.Modified,
-            project.SourceFileName, versions, project.Maps, project.Checksums, project.Bookmarks);
+            project.SourceFileName, versions, project.Maps, project.Checksums, project.Bookmarks, project.BaseAddress, project.SourceFormat);
 
         var entry = zip.CreateEntry("project.json", CompressionLevel.Optimal);
         using (var es = entry.Open())
@@ -90,6 +92,8 @@ public static class ProjectFile
             Created = m.Created,
             Modified = m.Modified,
             SourceFileName = m.SourceFileName ?? "",
+            BaseAddress = m.BaseAddress,
+            SourceFormat = m.SourceFormat,
         };
         foreach (var ve in m.Versions)
         {

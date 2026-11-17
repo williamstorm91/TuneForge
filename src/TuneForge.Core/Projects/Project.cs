@@ -47,6 +47,12 @@ public sealed class Project
     public DateTimeOffset Created { get; set; } = DateTimeOffset.UtcNow;
     public DateTimeOffset Modified { get; set; } = DateTimeOffset.UtcNow;
     public string SourceFileName { get; set; } = "";
+
+    /// <summary>ECU address of the image's first byte (from an Intel HEX / S-record file; 0 for raw dumps).</summary>
+    public uint BaseAddress { get; set; }
+
+    /// <summary>Format the original came in, offered again on export.</summary>
+    public FirmwareFormat SourceFormat { get; set; } = FirmwareFormat.Raw;
     public List<ProjectVersion> Versions { get; } = [];
     public List<MapDefinition> Maps { get; } = [];
     public List<ChecksumBlock> Checksums { get; } = [];
