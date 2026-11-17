@@ -877,6 +877,18 @@ public partial class MainWindow : Window
         RunImport(() => A2lImporter.Load(dlg.FileName, new A2lImporter.Options { ImageLength = len, Image = _project.Original.Image, AddressOffset = _project.BaseAddress != 0 ? _project.BaseAddress : null }), Path.GetFileName(dlg.FileName));
     }
 
+    private void ImportDamos_Click(object sender, RoutedEventArgs e)
+    {
+        var dlg = new OpenFileDialog { Filter = "DAMOS description (*.dam;*.damos)|*.dam;*.damos" };
+        if (_project == null || dlg.ShowDialog(this) != true) return;
+        int len = _project.Original.Image.Length;
+        RunImport(() => DamosReader.Load(dlg.FileName, new DamosReader.Options
+        {
+            ImageLength = len,
+            EcuBase = _project.BaseAddress != 0 ? (uint)_project.BaseAddress : 0x00800000,
+        }), Path.GetFileName(dlg.FileName));
+    }
+
     private void RunImport(Func<ImportResult> import, string name)
     {
         try
@@ -1168,6 +1180,7 @@ public partial class MainWindow : Window
                 new("Find potential maps", "", "", () => FindMaps_Click(this, new())),
                 new("Import TunerPro XDF", "", "", () => ImportXdf_Click(this, new())),
                 new("Import A2L", "", "", () => ImportA2l_Click(this, new())),
+                new("Import DAMOS", "", "", () => ImportDamos_Click(this, new())),
                 new("New version", "", "", () => NewVersion_Click(this, new())),
                 new("Manage checksums", "", "", () => Checksums_Click(this, new())),
                 new("Correct checksums now", "", "", () => FixChecksums_Click(this, new())),

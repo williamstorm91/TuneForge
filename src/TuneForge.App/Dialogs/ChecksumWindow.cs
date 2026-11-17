@@ -60,6 +60,8 @@ public sealed class ChecksumWindow : Window
         B("Correct all", (_, _) => Fix());
         bar.Children.Add(new Separator { Width = 1, Margin = new Thickness(4, 0, 12, 0) });
         B("Auto-detect…", (_, _) => Detect()).ToolTip = "Find checksums in the unmodified original (only verified matches are offered)";
+        B("Import layout…", (_, _) => ImportLayout()).ToolTip = "Load a TuneForge layout (.tfchk) or an ME7Sum .ini for this ECU";
+        B("Save layout…", (_, _) => SaveLayout()).ToolTip = "Write these blocks as a reusable .tfchk layout";
         B("Apply preset…", (_, _) => ApplyPreset());
         B("Save as preset…", (_, _) => SavePreset());
         B("Close", (_, _) => Close());
@@ -109,6 +111,75 @@ public sealed class ChecksumWindow : Window
             $"• {f.Block.AlgorithmName} over {string.Join(", ", f.Block.Ranges.Select(r => $"{r.Start:X}-{r.End - 1:X}"))} → stored at 0x{f.Block.StoreAddress:X}" +
             (f.Block.ComplementAddress is { } c ? $" (+inverse at 0x{c:X})" : "") + (f.Confidence == DetectionConfidence.Medium ? "   [16-bit — verify]" : "")));
         ReplaceOrAdd(found.Select(f => f.Block).ToList(), $"Found {found.Count} checksum(s), each verified against the original:\n\n{list}");
+    }
+
+    /// <summary>
+    /// Loads a checksum layout: a TuneForge .tfchk file, or an ME7Sum .ini whose ranges are read from the original.
+    /// Only blocks that reproduce the original are offered, so a layout for another software version is caught here.
+    /// </summary>
+    private void ImportLayout()
+    {
+        var dlg = new Microsoft.Win32.OpenFileDialog
+        {
+            Filter = "Checksum layout (*.tfchk;*.ini)|*.tfchk;*.ini|TuneForge layout (*.tfchk)|*.tfchk|ME7Sum configuration (*.ini)|*.ini",
+        };
+        if (dlg.ShowDialog(this) != true) return;
+        var rom = _original ?? _image;
+        ChecksumLayout layout;
+        try
+        {
+            layout = dlg.FileName.EndsWith(".ini", StringComparison.OrdinalIgnoreCase)
+                ? ChecksumLayout.FromMe7SumIni(dlg.FileName, rom.Span, System.IO.Path.GetFileNameWithoutExtension(dlg.FileName))
+                : ChecksumLayout.Load(dlg.FileName);
+        }
+        catch (Exception ex) when (ex is System.IO.IOException or FormatException or System.IO.InvalidDataException)
+        {
+            MessageBox.Show(this, "Could not read " + System.IO.Path.GetFileName(dlg.FileName) + "\n" + "{ex.Message}",
+                Title, MessageBoxButton.OK, MessageBoxImage.Error);
+            return;
+        }
+        if (!layout.Fits(_image))
+        {
+            MessageBox.Show(this, "'" + "{layout.Name}' is for {layout.ImageSize:N0}-byte files; this one is {_image.Length:N0} bytes:\n\nNLLines-NLThe blocks are probably for another ECU.",
+                Title, MessageBoxButton.OK, MessageBoxImage.Warning);
+            return;
+        }
+        var results = layout.Verify(rom);
+        int ok = results.Count(r => r.IsValid), bad = results.Count - ok;
+        var details = string.Join("\n", results.Take(12).Select(r =>
+            (r.IsValid ? "OK   " : "FAIL ") + r.Block.Name + "  " + r.Block.AlgorithmName + "  stored 0x" + "{r.Stored:X}" + " computed 0x" + "{r.Calculated:X}"));
+        foreach (var w in layout.Warnings) details += "\n" + w;
+        ReplaceOrAdd(layout.Blocks,
+            "'" + "{layout.Name}' ({layout.Family}): {results.Count} block(s), {ok} correct on this original" +
+            (bad > 0 ? ", {bad} wrong — it may be for another software version" : "") + ":\n" + details);
+    }
+
+    private void SaveLayout()
+    {
+        if (_blocks.Count == 0) { MessageBox.Show(this, "Define, detect or import checksum blocks first.", Title); return; }
+        var name = InputWindow.Ask(this, "Save checksum layout", "Name (ECU and software version)", "My ECU");
+        if (string.IsNullOrWhiteSpace(name)) return;
+        var dlg = new Microsoft.Win32.SaveFileDialog
+        {
+            Filter = "TuneForge layout (*.tfchk)|*.tfchk",
+            FileName = name.Replace(' ', '-') + ".tfchk",
+        };
+        if (dlg.ShowDialog(this) != true) return;
+        try
+        {
+            new ChecksumLayout
+            {
+                Name = name,
+                Source = "TuneForge project",
+                ImageSize = _image.Length,
+                Blocks = [.. _blocks.Select(b => b.Clone())],
+            }.Save(dlg.FileName);
+            MessageBox.Show(this, "Saved {_blocks.Count} block(s) to " + dlg.FileName + ".", Title);
+        }
+        catch (Exception ex) when (ex is System.IO.IOException or UnauthorizedAccessException)
+        {
+            MessageBox.Show(this, "Could not write the layout\n" + "{ex.Message}", Title, MessageBoxButton.OK, MessageBoxImage.Error);
+        }
     }
 
     private void ApplyPreset()

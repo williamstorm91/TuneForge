@@ -127,6 +127,19 @@ dotnet run --project tools/TuneForge.LicenseTool -- issue --key ../licensing-key
 - **Hexdump byte tools** (Selection menu): copy bytes as hex (Ctrl+C), paste hex bytes at the cursor (Ctrl+V), fill the selection with a byte pattern, and take the selection from the comparison version.
 - **Selection statistics:** the status bar shows min, max and average of the selected elements. Its tooltip adds Sum8, Sum16 and CRC-32 of the selected bytes, which helps when hunting checksums.
 
+## Added in v0.8
+- **DAMOS import.** Maps › Map import: Bosch DAMOS text (`.dam`, as ASAP2DAM writes it). Records become maps with their
+  scaling, units, limits, axis signals and the function (folder) they belong to; conversions follow the `/REP` coefficients
+  (linear or reciprocal), `/TAB` value tables and `/VTB` labels, and both inline and shared axis-point layouts are derived
+  from the format's own rules. Checked against a real ME7.1 pack: 4475 records → 4469 maps, 3334 with their function and
+  877 with the axis signal named. See [docs/damos.md](docs/damos.md).
+- **Checksum layouts.** Checksums › Import layout… loads a portable `.tfchk` layout or an ME7Sum `.ini`; the ranges of an
+  ini are read from the original and every block is verified against it before it is offered, so a layout for another
+  software version is reported instead of silently writing wrong values. Save layout… writes these blocks back out for the
+  next file of the same ECU. See [docs/checksum-layouts.md](docs/checksum-layouts.md).
+- **`tf-inspect`** (the verification CLI in `tools/`) gained `dam` and `layout`: both check a description against a ROM,
+  and `dam` scores big- and little-endian reading by how many values land inside the limits the file states.
+
 ## Roadmap (not built yet)
 1. Built-in presets for specific ECU families, made and verified from real customer originals (the detector plus "Save as preset" is the workflow for building them)
 2. Code signing certificate for the exe and MSI (stops SmartScreen warnings), online activation and licence revocation
