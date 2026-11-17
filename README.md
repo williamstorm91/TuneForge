@@ -150,6 +150,9 @@ dotnet run --project tools/TuneForge.LicenseTool -- issue --key ../licensing-key
   one row per map with its scaling, units, limits, shape, folder and both axes; Maps › Export all maps as a WinOLS map
   list writes the same 64 columns WinOLS uses, so the file opens there. Checked against a file WinOLS wrote, and the
   round trip is covered by tests. See [docs/winols-map-list.md](docs/winols-map-list.md).
+- **Checksums arrive with the file.** Opening a project that defines no checksums reads them out of the ROM and adopts
+  them only if they reproduce that ROM exactly — so a stock ME7 file needs no setup, and an already-edited file, whose
+  checksums are stale, is left alone rather than trusted. Export then corrects them the usual way.
 - **Checksum layouts read out of the ROM itself (ME7.x).** Checksums › Read from ROM… (or `tf-inspect layout <rom> --scan`)
   finds the multipoint descriptor table and the main checksum's two ranges by their structure, so no per-ECU `.ini` is
   needed — and it works on an already-edited ROM, whose checksums are out of date by definition. On the reference 1 MB

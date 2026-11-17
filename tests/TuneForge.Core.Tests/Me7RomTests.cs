@@ -117,6 +117,24 @@ public class Me7RomTests
     }
 
     [Fact]
+    public void AModifiedRomYieldsNoAdoptedLayout()
+    {
+        var image = RealRom();
+        if (image == null) return;
+
+        // The reference ROM's map blocks are stale, so the layout must not be adopted on the strength of looking right:
+        // the app would otherwise report a correctly exported file as broken.
+        Assert.False(ChecksumLayout.TryAdoptFromMe7Rom(image, Base, out _, out string reason));
+        Assert.Contains("do not reproduce this file", reason);
+
+        // Repairing the file makes it adoptable, which is the same rule from the other side.
+        var layout = ChecksumLayout.FromMe7Rom(image.Span, Base, "8N0906018CB");
+        ChecksumEngine.FixAll(image, layout.Blocks);
+        Assert.True(ChecksumLayout.TryAdoptFromMe7Rom(image, Base, out var adopted, out reason));
+        Assert.Equal(65, adopted.Blocks.Count);
+    }
+
+    [Fact]
     public void AStaleLayoutWrittenToDiskLoadsBackAndStillVerifies()
     {
         var image = RealRom();

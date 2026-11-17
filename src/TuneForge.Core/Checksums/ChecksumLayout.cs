@@ -377,6 +377,43 @@ public sealed class ChecksumLayout
         return layout;
     }
 
+    /// <summary>
+    /// Reads the layout out of a ROM and hands it back only if it explains every checksum in that file exactly - the same
+    /// rule as everywhere else, that a checksum definition is trusted because it reproduces an original byte for byte,
+    /// not because it came from a file that looks like the right one. A ROM whose map data was edited after its
+    /// checksums were written therefore yields nothing: those checksums are stale, and adopting them would make the app
+    /// report a correct file as broken.
+    /// </summary>
+    public static bool TryAdoptFromMe7Rom(BinaryImage original, uint baseAddress, out ChecksumLayout layout, out string reason)
+    {
+        try
+        {
+            layout = FromMe7Rom(original.Span, baseAddress, "ME7 (read from this ROM)");
+        }
+        catch (FormatException ex)
+        {
+            layout = null!;
+            reason = ex.Message;
+            return false;
+        }
+
+        var results = layout.Verify(original);
+        int bad = results.Count(r => !r.IsValid);
+        if (results.Count < 4)
+        {
+            reason = $"only {results.Count} checksum(s) were found";
+            return false;
+        }
+        if (bad > 0)
+        {
+            reason = $"{bad} of {results.Count} checksums do not reproduce this file, so it has been edited since they " +
+                     "were written; they are not adopted";
+            return false;
+        }
+        reason = $"{results.Count} checksums, all correct on this file";
+        return true;
+    }
+
     // ---------------- file I/O ----------------
 
     public static ChecksumLayout Load(string path) => Parse(File.ReadAllText(path));

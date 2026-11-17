@@ -269,7 +269,25 @@ public partial class MainWindow : Window
         LibMatches.ItemsSource = null;
         LibResult.Text = "";
         StatusText.Text = $"{p.Name}: {p.Original.Image.Length:N0} bytes, {p.Maps.Count} maps, {p.Versions.Count} versions.";
+        AdoptChecksumsFromRom();
         if (path != null) { _settings.AddRecent(path); BuildRecent(); }
+    }
+
+    /// <summary>
+    /// A project that has no checksums yet gets them from the ROM itself, when the ROM carries ME7 checksum tables that
+    /// reproduce it exactly. Nothing is guessed: a file whose map data was edited after its checksums were written
+    /// fails that test, and is left alone until the user repairs it in the checksum window.
+    /// </summary>
+    private void AdoptChecksumsFromRom()
+    {
+        if (_project == null || _project.Checksums.Count > 0 || _project.Original.Image.Length < 0x8000) return;
+        uint baseAddress = _project.BaseAddress != 0 ? _project.BaseAddress : 0x00800000;
+        if (ChecksumLayout.TryAdoptFromMe7Rom(_project.Original.Image, baseAddress, out var layout, out string reason))
+        {
+            _project.Checksums.AddRange(layout.Blocks.Select(b => b.Clone()));
+            _dirty = true;
+            StatusText.Text += $" Checksums: {reason}.";
+        }
     }
 
     private void ShowVersion()
