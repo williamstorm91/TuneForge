@@ -151,7 +151,7 @@ int A2l(string file, string? romPath, int limit)
             else varying++;
         }
         Console.WriteLine($"  curves and maps over data: {varying} varying, {constant} constant, {blank} blank (0xFF) of {varying + constant + blank}");
-        var sample = r.Maps.OrderBy(m => m.Address).Take(limit).ToList();
+        var sample = r.Maps.OrderBy(m => m.Address).Take(limit == 0 ? int.MaxValue : limit).ToList();
         Console.WriteLine("\n  first characteristics:");
         foreach (var m in sample)
             Console.WriteLine($"    0x{m.Address:X6} {m.Columns,3}x{m.Rows,-3} {m.CellType,-7} {m.Kind,-6} {Trunc(m.Name, 34),-34} {m.Scaling.Describe()}");
@@ -185,10 +185,15 @@ int FindMaps(string file, int limit, string? a2lPath)
             if (candidates.Count > 0) near++;
             if (sameShape) shape++;
         }
+        // recall is the number that matters: of the maps the description defines, how many did the finder propose?
+        int foundSameShape = known.Count(k => found.Any(f => f.Map.Address == k.Address && f.Map.Columns == k.Columns && f.Map.Rows == k.Rows));
+        int foundNear = known.Count(k => found.Any(f => Math.Abs(f.Map.Address - k.Address) <= 16));
         Console.WriteLine();
         Console.WriteLine($"Against {known.Count} curves/maps from {Path.GetFileName(a2lPath)}:");
         Console.WriteLine($"  {found.Count} hits: {exact} at exactly a known address, {near} within 64 bytes, {shape} with a matching size");
         Console.WriteLine($"  precision: {100.0 * shape / Math.Max(1, found.Count):0.0}% of hits are a known map of the same shape");
+        Console.WriteLine($"  recall:    {foundSameShape} of {known.Count} known maps found at their address ({100.0 * foundSameShape / Math.Max(1, known.Count):0.0}%), " +
+                          $"{foundNear} within 16 bytes");
     }
     return 0;
 }

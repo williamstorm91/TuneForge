@@ -143,6 +143,9 @@ dotnet run --project tools/TuneForge.LicenseTool -- issue --key ../licensing-key
 ## Roadmap (not built yet)
 1. Built-in presets for specific ECU families, made and verified from real customer originals (the detector plus "Save as preset" is the workflow for building them)
 2. Code signing certificate for the exe and MSI (stops SmartScreen warnings), online activation and licence revocation
-4. Map finder: auto-detecting scaling (recognising rpm, load and temperature axes)
+4. Map finder: it finds textbook shapes (counts then axes then a smooth block) but nothing in a real ME7 ROM, where the
+   axes are shared tables stored elsewhere; measured against a real A2L it finds 0 of 1,478 maps. The next step is a pass
+   modelled on DAMOS types 6/7/8 (axis-point series plus value blocks) and automatic scaling recognition (rpm, load,
+   temperature axes). `tf-inspect maps <rom> --a2l <file>` reports precision and recall so a change can be judged.
 5. A2L: more record-layout variants (`ALTERNATE_*`, `SRC_ADDR_*`); editing text-labelled values from a list
 6. Dockable/floating panels, multi-map compare
