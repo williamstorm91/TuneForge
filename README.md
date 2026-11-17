@@ -128,6 +128,10 @@ dotnet run --project tools/TuneForge.LicenseTool -- issue --key ../licensing-key
 - **Selection statistics:** the status bar shows min, max and average of the selected elements. Its tooltip adds Sum8, Sum16 and CRC-32 of the selected bytes, which helps when hunting checksums.
 
 ## Added in v0.8
+- **WinOLS map pack import (`.kp`).** Maps › Map import: WinOLS map pack (.kp)… reads the pack format WinOLS 2.24 writes
+  (header 292): names, descriptions, scaling, units, limits, both axes and the folder tree. Checked against a real 215 KB
+  pack for a 1 MB ME7.5 ROM: 4,572 records import as 4,266 maps in 340 Bosch function folders, each record consuming
+  exactly its bytes. See [docs/kp.md](docs/kp.md).
 - **DAMOS import.** Maps › Map import: Bosch DAMOS text (`.dam`, as ASAP2DAM writes it). Records become maps with their
   scaling, units, limits, axis signals and the function (folder) they belong to; conversions follow the `/REP` coefficients
   (linear or reciprocal), `/TAB` value tables and `/VTB` labels, and both inline and shared axis-point layouts are derived
@@ -143,9 +147,10 @@ dotnet run --project tools/TuneForge.LicenseTool -- issue --key ../licensing-key
 ## Roadmap (not built yet)
 1. Built-in presets for specific ECU families, made and verified from real customer originals (the detector plus "Save as preset" is the workflow for building them)
 2. Code signing certificate for the exe and MSI (stops SmartScreen warnings), online activation and licence revocation
-4. Map finder: it finds textbook shapes (counts then axes then a smooth block) but nothing in a real ME7 ROM, where the
-   axes are shared tables stored elsewhere; measured against a real A2L it finds 0 of 1,478 maps. The next step is a pass
-   modelled on DAMOS types 6/7/8 (axis-point series plus value blocks) and automatic scaling recognition (rpm, load,
-   temperature axes). `tf-inspect maps <rom> --a2l <file>` reports precision and recall so a change can be judged.
+4. Map finder: measured against a WinOLS pack for the same ROM (`tf-inspect maps <rom> --kp <pack>`) it puts 63% of its
+   hits on a real map and finds 35% of the maps that are at least 4×4 with the right shape. The shortfall is structural:
+   822 of the 1,143 records with four or more cells are axis series and flat curves with no count field to anchor on, and
+   two-dimensional tables usually sit on shared axes stored elsewhere (DAMOS types 7/8). The next step is a pass for
+   value blocks that follow an axis-point series, and automatic scaling recognition (rpm, load, temperature axes).
 5. A2L: more record-layout variants (`ALTERNATE_*`, `SRC_ADDR_*`); editing text-labelled values from a list
 6. Dockable/floating panels, multi-map compare

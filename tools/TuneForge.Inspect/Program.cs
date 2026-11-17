@@ -24,9 +24,10 @@ switch (command)
     case "info": return Info(path);
     case "checksums": return Checksums(path, includeModules: !flags.Contains("--no-modules"));
     case "a2l": return A2l(path, rest.FirstOrDefault(), limit);
-    case "maps": return FindMaps(path, limit, ValueOf("--a2l"));
+    case "maps": return FindMaps(path, limit, ValueOf("--a2l"), ValueOf("--kp"));
     case "layout": return LayoutCommand(path, rest.FirstOrDefault(), ValueOf("--write"));
     case "dam": return DamosCommand(path, ValueOf("--rom"), Has("--little"), limit);
+    case "kp": return KpCommand(path, ValueOf("--rom"), limit);
     default: Usage(); return 2;
 }
 
@@ -41,7 +42,10 @@ void Usage()
           info <file>                    format (raw/Intel HEX/S-record), size, base address, SHA-256
           checksums <file> [--no-modules] find checksum blocks and verify them against the file
           a2l <file.a2l> [rom] [--limit N] import an A2L (optionally against the ROM) and report
-          maps <rom> [--limit N] [--a2l F]  map finder; with --a2l, score hits against known maps
+          maps <rom> [--limit N] [--a2l F] [--kp F]
+                                         map finder; with --a2l or --kp, score the hits against known maps
+          kp <file.kp> [--rom rom.bin] [--limit N]
+                                         read a WinOLS map pack and report its maps
           dam <file.dam> [--rom rom.bin] [--little] [--limit N]
                                          import a DAMOS file; with --rom, check it against the image and pick a byte order
           layout <rom> <file.ini|.tfchk> [--write out.tfchk]
@@ -159,7 +163,7 @@ int A2l(string file, string? romPath, int limit)
     return 0;
 }
 
-int FindMaps(string file, int limit, string? a2lPath)
+int FindMaps(string file, int limit, string? a2lPath, string? kpPath)
 {
     var fw = FirmwareFile.Load(file);
     var image = new BinaryImage(fw.Data);
@@ -169,6 +173,17 @@ int FindMaps(string file, int limit, string? a2lPath)
     Console.WriteLine($"{Path.GetFileName(file)}: {found.Count} potential maps in {sw.ElapsedMilliseconds} ms");
     foreach (var f in found.OrderByDescending(f => f.Confidence).Take(limit))
         Console.WriteLine($"  0x{f.Map.Address:X6} {f.Map.Columns,3}x{f.Map.Rows,-3} {f.Map.CellType,-7} {f.Confidence,3}%  axes {(f.Map.XAxis.Source == AxisSource.Image ? $"0x{f.Map.XAxis.Address:X}" : "-")}/{(f.Map.YAxis.Source == AxisSource.Image ? $"0x{f.Map.YAxis.Address:X}" : "-")}");
+
+    if (kpPath != null)
+    {
+        // A WinOLS pack for this very ROM: the strongest oracle there is, because its addresses are the ones the file has.
+        var pack = KpReader.Load(kpPath, new KpReader.Options { ImageLength = image.Length });
+        var known2 = pack.Maps.Where(m => m.CellCount >= 4).ToList();
+        Console.WriteLine();
+        Console.WriteLine($"Against {known2.Count} maps of {Path.GetFileName(kpPath)} (header {pack.HeaderId}):");
+        ScoreFinder(found, known2, 16);
+        foreach (var w in pack.Warnings.Take(3)) Console.WriteLine($"  ! {w}");
+    }
 
     if (a2lPath != null)
     {
@@ -185,17 +200,62 @@ int FindMaps(string file, int limit, string? a2lPath)
             if (candidates.Count > 0) near++;
             if (sameShape) shape++;
         }
-        // recall is the number that matters: of the maps the description defines, how many did the finder propose?
-        int foundSameShape = known.Count(k => found.Any(f => f.Map.Address == k.Address && f.Map.Columns == k.Columns && f.Map.Rows == k.Rows));
-        int foundNear = known.Count(k => found.Any(f => Math.Abs(f.Map.Address - k.Address) <= 16));
         Console.WriteLine();
         Console.WriteLine($"Against {known.Count} curves/maps from {Path.GetFileName(a2lPath)}:");
         Console.WriteLine($"  {found.Count} hits: {exact} at exactly a known address, {near} within 64 bytes, {shape} with a matching size");
-        Console.WriteLine($"  precision: {100.0 * shape / Math.Max(1, found.Count):0.0}% of hits are a known map of the same shape");
-        Console.WriteLine($"  recall:    {foundSameShape} of {known.Count} known maps found at their address ({100.0 * foundSameShape / Math.Max(1, known.Count):0.0}%), " +
-                          $"{foundNear} within 16 bytes");
+        ScoreFinder(found, known, 16);
     }
     return 0;
+}
+
+int KpCommand(string path, string? romPath, int limit)
+{
+    KpPack pack;
+    try
+    {
+        pack = KpReader.Load(path, new KpReader.Options { ImageLength = romPath == null ? 0 : (int)new FileInfo(romPath).Length });
+    }
+    catch (Exception ex) when (ex is FormatException or IOException)
+    {
+        Console.Error.WriteLine($"{Path.GetFileName(path)}: {ex.Message}");
+        return 1;
+    }
+    Console.WriteLine($"{pack.Signature}  header {pack.HeaderId}  {pack.FileName}  version {pack.Version}");
+    Console.WriteLine($"  project '{pack.Project}' {pack.ProjectVersion}; {pack.Folders.Count} folders; {pack.Maps.Count} maps; image {pack.ImageSize:N0}");
+    foreach (var (id, name) in pack.Folders.Take(12)) Console.WriteLine($"    folder {id}: {name}");
+    foreach (var w in pack.Warnings.Take(8)) Console.WriteLine($"  ! {w}");
+    if (pack.Warnings.Count > 8) Console.WriteLine($"  ! … {pack.Warnings.Count - 8} more warnings");
+    foreach (var g in pack.Maps.GroupBy(m => m.Kind).OrderBy(g => g.Key))
+        Console.WriteLine($"  {g.Key,-6} {g.Count(),6:N0}");
+    foreach (var m in pack.Maps.OrderBy(m => m.Address).Take(limit == 0 ? 25 : limit))
+        Console.WriteLine($"    0x{m.Address:X6} {m.Columns,3}x{m.Rows,-3} {m.CellType,-7} {Trunc(m.Unit, 10),-10} " +
+                          $"{Trunc(m.Name, 18),-18} {m.Scaling.Describe(),-14} {Trunc(m.Folder, 24)}");
+    if (romPath != null)
+    {
+        var image = new BinaryImage(FirmwareFile.Load(romPath).Data);
+        int inside = pack.Maps.Count(m => m.EndAddress <= image.Length);
+        int varying = pack.Maps.Count(m => m.EndAddress <= image.Length && Varies(image, m));
+        Console.WriteLine($"ROM {Path.GetFileName(romPath)}: {image.Length:N0} bytes; {inside:N0} maps fit, {varying:N0} of those hold varying data.");
+    }
+    return 0;
+}
+
+static void ScoreFinder(List<FoundMap> found, List<MapDefinition> known, int window)
+{
+    int sameShape = known.Count(k => found.Any(f => f.Map.Address == k.Address && f.Map.Columns == k.Columns && f.Map.Rows == k.Rows));
+    int near = known.Count(k => found.Any(f => Math.Abs(f.Map.Address - k.Address) <= window));
+    int hitsOnKnown = found.Count(f => known.Any(k => Math.Abs(f.Map.Address - k.Address) <= window));
+    Console.WriteLine($"  precision: {hitsOnKnown} of {found.Count} hits sit on a known map ({100.0 * hitsOnKnown / Math.Max(1, found.Count):0.0}%)");
+    Console.WriteLine($"  recall:    {sameShape} of {known.Count} known maps found at their address with the right shape " +
+                      $"({100.0 * sameShape / Math.Max(1, known.Count):0.0}%), {near} within {window} bytes");
+}
+
+static bool Varies(BinaryImage image, MapDefinition m)
+{
+    double first = image.ReadRaw(m.Address, m.CellType, m.Endianness);
+    for (int i = 1; i < m.CellCount; i++)
+        if (image.ReadRaw(m.Address + i * m.CellType.Size(), m.CellType, m.Endianness) != first) return true;
+    return false;
 }
 
 int DamosCommand(string damosPath, string? romPath, bool little, int limit)

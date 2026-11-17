@@ -889,6 +889,20 @@ public partial class MainWindow : Window
         }), Path.GetFileName(dlg.FileName));
     }
 
+    private void ImportKp_Click(object sender, RoutedEventArgs e)
+    {
+        var dlg = new OpenFileDialog { Filter = "WinOLS map pack (*.kp)|*.kp" };
+        if (_project == null || dlg.ShowDialog(this) != true) return;
+        int len = _project.Original.Image.Length;
+        RunImport(() =>
+        {
+            var pack = KpReader.Load(dlg.FileName, new KpReader.Options { ImageLength = len });
+            if (pack.ImageSize != 0 && pack.ImageSize != len)
+                pack.Warnings.Add($"the pack was made for a {pack.ImageSize:N0}-byte file; this one is {len:N0} bytes, so some maps may sit at the wrong place.");
+            return pack.ToImportResult();
+        }, Path.GetFileName(dlg.FileName));
+    }
+
     private void RunImport(Func<ImportResult> import, string name)
     {
         try
@@ -1181,6 +1195,7 @@ public partial class MainWindow : Window
                 new("Import TunerPro XDF", "", "", () => ImportXdf_Click(this, new())),
                 new("Import A2L", "", "", () => ImportA2l_Click(this, new())),
                 new("Import DAMOS", "", "", () => ImportDamos_Click(this, new())),
+                new("Import WinOLS .kp", "", "", () => ImportKp_Click(this, new())),
                 new("New version", "", "", () => NewVersion_Click(this, new())),
                 new("Manage checksums", "", "", () => Checksums_Click(this, new())),
                 new("Correct checksums now", "", "", () => FixChecksums_Click(this, new())),
