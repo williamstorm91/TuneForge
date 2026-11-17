@@ -903,6 +903,42 @@ public partial class MainWindow : Window
         }, Path.GetFileName(dlg.FileName));
     }
 
+    private void ImportWinOlsCsv_Click(object sender, RoutedEventArgs e)
+    {
+        var dlg = new OpenFileDialog { Filter = "WinOLS map list (*.csv)|*.csv" };
+        if (_project == null || dlg.ShowDialog(this) != true) return;
+        int len = _project.Original.Image.Length;
+        RunImport(() => WinOlsCsv.Load(dlg.FileName, new WinOlsCsv.Options
+        {
+            ImageLength = len,
+            BaseAddress = _project.BaseAddress != 0 ? (int)_project.BaseAddress : 0x00800000,
+        }), Path.GetFileName(dlg.FileName));
+    }
+
+    private void ExportWinOlsCsv_Click(object sender, RoutedEventArgs e)
+    {
+        if (_project == null) return;
+        if (_project.Maps.Count == 0)
+        {
+            MessageBox.Show(this, "This project has no map definitions yet.", "Export", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+        var dlg = new SaveFileDialog { Filter = "WinOLS map list (*.csv)|*.csv", FileName = SafeName(_project.Name) + "-maps.csv" };
+        if (dlg.ShowDialog(this) != true) return;
+        try
+        {
+            WinOlsCsv.Save(dlg.FileName, _project.Maps, new WinOlsCsv.Options
+            {
+                BaseAddress = _project.BaseAddress != 0 ? (int)_project.BaseAddress : 0x00800000,
+            });
+            StatusText.Text = _project.Maps.Count + " map definitions exported to " + Path.GetFileName(dlg.FileName) + " (WinOLS map list).";
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            MessageBox.Show(this, "Could not write the file:\n" + ex.Message, "Export", MessageBoxButton.OK, MessageBoxImage.Error);
+        }
+    }
+
     private void RunImport(Func<ImportResult> import, string name)
     {
         try
@@ -1195,6 +1231,8 @@ public partial class MainWindow : Window
                 new("Import TunerPro XDF", "", "", () => ImportXdf_Click(this, new())),
                 new("Import A2L", "", "", () => ImportA2l_Click(this, new())),
                 new("Import DAMOS", "", "", () => ImportDamos_Click(this, new())),
+                new("Import WinOLS .kp", "", "", () => ImportKp_Click(this, new())),
+                new("Import WinOLS map list", "", "", () => ImportWinOlsCsv_Click(this, new())),
                 new("Import WinOLS .kp", "", "", () => ImportKp_Click(this, new())),
                 new("New version", "", "", () => NewVersion_Click(this, new())),
                 new("Manage checksums", "", "", () => Checksums_Click(this, new())),

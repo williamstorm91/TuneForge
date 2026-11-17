@@ -141,7 +141,11 @@ dotnet run --project tools/TuneForge.LicenseTool -- issue --key ../licensing-key
   ini are read from the original and every block is verified against it before it is offered, so a layout for another
   software version is reported instead of silently writing wrong values. Save layout… writes these blocks back out for the
   next file of the same ECU. See [docs/checksum-layouts.md](docs/checksum-layouts.md).
-- **`tf-inspect`** (the verification CLI in `tools/`) gained `dam` and `layout`: both check a description against a ROM,
+- **WinOLS map list (`.csv`) read and write.** Maps › Map import: WinOLS map list (.csv)… reads the file WinOLS exports,
+  one row per map with its scaling, units, limits, shape, folder and both axes; Maps › Export all maps as a WinOLS map
+  list writes the same 64 columns WinOLS uses, so the file opens there. Checked against a file WinOLS wrote, and the
+  round trip is covered by tests. See [docs/winols-map-list.md](docs/winols-map-list.md).
+- **`tf-inspect`** (the verification CLI in `tools/`) gained `dam`, `layout`, `kp` and `csv`: both check a description against a ROM,
   and `dam` scores big- and little-endian reading by how many values land inside the limits the file states.
 
 ## Roadmap (not built yet)

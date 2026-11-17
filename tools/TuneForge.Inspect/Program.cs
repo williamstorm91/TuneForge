@@ -28,6 +28,7 @@ switch (command)
     case "layout": return LayoutCommand(path, rest.FirstOrDefault(), ValueOf("--write"));
     case "dam": return DamosCommand(path, ValueOf("--rom"), Has("--little"), limit);
     case "kp": return KpCommand(path, ValueOf("--rom"), limit);
+    case "csv": return CsvCommand(path, limit);
     default: Usage(); return 2;
 }
 
@@ -44,6 +45,7 @@ void Usage()
           a2l <file.a2l> [rom] [--limit N] import an A2L (optionally against the ROM) and report
           maps <rom> [--limit N] [--a2l F] [--kp F]
                                          map finder; with --a2l or --kp, score the hits against known maps
+          csv <file.csv> [--limit N]     read a WinOLS map list and report its maps
           kp <file.kp> [--rom rom.bin] [--limit N]
                                          read a WinOLS map pack and report its maps
           dam <file.dam> [--rom rom.bin] [--little] [--limit N]
@@ -205,6 +207,28 @@ int FindMaps(string file, int limit, string? a2lPath, string? kpPath)
         Console.WriteLine($"  {found.Count} hits: {exact} at exactly a known address, {near} within 64 bytes, {shape} with a matching size");
         ScoreFinder(found, known, 16);
     }
+    return 0;
+}
+
+int CsvCommand(string path, int limit)
+{
+    ImportResult r;
+    try
+    {
+        r = WinOlsCsv.Load(path);
+    }
+    catch (Exception ex) when (ex is FormatException or IOException)
+    {
+        Console.Error.WriteLine($"{Path.GetFileName(path)}: {ex.Message}");
+        return 1;
+    }
+    Console.WriteLine($"{Path.GetFileName(path)}: {r.Maps.Count} map definitions");
+    foreach (var w in r.Warnings.Take(8)) Console.WriteLine($"  ! {w}");
+    foreach (var g in r.Maps.GroupBy(m => m.Kind).OrderBy(g => g.Key))
+        Console.WriteLine($"  {g.Key,-6} {g.Count(),6:N0}");
+    foreach (var m in r.Maps.OrderBy(m => m.Address).Take(limit == 0 ? 20 : limit))
+        Console.WriteLine($"    0x{m.Address:X6} {m.Columns,3}x{m.Rows,-3} {m.CellType,-7} {Trunc(m.Unit, 10),-10} " +
+                          $"{Trunc(m.Name, 18),-18} {m.Scaling.Describe(),-14} {Trunc(m.Folder, 24)}");
     return 0;
 }
 
