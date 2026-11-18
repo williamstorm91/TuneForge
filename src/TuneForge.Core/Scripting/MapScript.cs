@@ -51,61 +51,181 @@ public sealed record ScriptResult(
 /// can be reviewed and diffed).
 ///
 /// <code>
-/// # select what to work on, then change it
+/// # plain commands act on the selection
 /// select folder Injection*
-/// select shape 16x16
 /// add percent 5
 /// clamp
+///
+/// # variables, conditions and loops
+/// let gain = 5
+/// foreach folder as F
+///   select folder $F
+///   if count > 10
+///     add percent $gain
+///   else
+///     echo "$F has few maps, skipped"
+///   endif
+/// endforeach
 /// checksums fix
-/// export maps stage1.csv
 /// </code>
 ///
-/// Commands act on the current selection; a new <c>select</c> replaces it unless <c>and</c> is given. Everything is
-/// case-insensitive, <c>#</c> or <c>//</c> starts a comment, numbers accept <c>0x</c> hex and a trailing <c>%</c>, and
-/// every command returns a line for the log so a run can be reviewed afterwards.
+/// Every command returns a line for the log. Errors carry the line number and stop the script unless it is run with
+/// continueOnError; blocks are guarded by a nesting limit and a total-step limit so a mistake cannot hang the editor.
 /// </summary>
 public static class MapScript
 {
+    private const int MaxNesting = 8;
+    private const int MaxSteps = 100_000;
+
     /// <summary>Runs a script. Errors stop it unless <paramref name="continueOnError"/> is set.</summary>
     public static ScriptResult Run(string script, ScriptContext ctx, bool continueOnError = false)
     {
-        var errors = new List<string>();
-        var selection = new List<MapDefinition>();
-        int ran = 0, cells = 0;
-
-        var lines = script.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n');
-        for (int n = 0; n < lines.Length; n++)
+        var state = new State(ctx);
+        List<Node> nodes;
+        try
         {
-            string line = Strip(lines[n]);
-            if (line.Length == 0) continue;
-            try
-            {
-                int before = ctx.Image.Span.Length == 0 ? 0 : 0;   // placeholder keeps the shape of the loop simple
-                _ = before;
-                var (changed, note) = Execute(line, ctx, selection);
-                ran++;
-                cells += changed;
-                if (note != null) ctx.Log.Add(note);
-            }
-            catch (ScriptException ex)
-            {
-                errors.Add($"line {n + 1}: {ex.Message}");
-                if (!continueOnError) break;
-            }
-            catch (Exception ex) when (ex is InvalidOperationException or ArgumentException or FormatException
-                                          or OverflowException or IndexOutOfRangeException)
-            {
-                errors.Add($"line {n + 1}: {ex.Message}");
-                if (!continueOnError) break;
-            }
+            nodes = Parse(script);
+        }
+        catch (ScriptException ex)
+        {
+            return new ScriptResult(false, 0, 0, ctx.Log, [ex.Message]);
         }
 
-        if (errors.Count == 0 && ran > 0)
-            ctx.Log.Add($"{ran} command(s) ran, {cells} cell(s) {(ctx.DryRun ? "would change" : "changed")}.");
-        return new ScriptResult(errors.Count == 0, ran, cells, ctx.Log, errors);
+        Execute(nodes, state, continueOnError);
+        if (state.Errors.Count == 0 && state.CommandsRun > 0)
+            ctx.Log.Add($"{state.CommandsRun} command(s) ran, {state.CellsChanged} cell(s) " +
+                        $"{(ctx.DryRun ? "would change" : "changed")}.");
+        return new ScriptResult(state.Errors.Count == 0, state.CommandsRun, state.CellsChanged, ctx.Log, state.Errors);
+    }
+
+    private sealed class State(ScriptContext ctx)
+    {
+        public ScriptContext Context { get; } = ctx;
+        public List<MapDefinition> Selection { get; } = [];
+        public Dictionary<string, string> Vars { get; } = new(StringComparer.OrdinalIgnoreCase);
+        public List<string> Errors { get; } = [];
+        public int CommandsRun { get; set; }
+        public int CellsChanged { get; set; }
     }
 
     private sealed class ScriptException(string message) : Exception(message);
+
+    // ---------------- parsing ----------------
+
+    private abstract record Node(int Line);
+    private sealed record Statement(int Line, string Text) : Node(Line);
+    private sealed record If(int Line, string Condition, List<Node> Then, List<Node> Else, int ElseLine) : Node(Line);
+    private sealed record Foreach(int Line, string[] Selector, string Variable, List<Node> Body) : Node(Line);
+
+    /// <summary>Builds the block structure. One pass, no recursion limit tricks: blocks nest up to <see cref="MaxNesting"/>.</summary>
+    private static List<Node> Parse(string script)
+    {
+        var lines = script.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n');
+        int index = 0;
+        var nodes = ParseBlock(lines, ref index, 0);
+        if (index < lines.Length)
+        {
+            string leftover = First(lines[index]);
+            throw new ScriptException(leftover.Length > 0
+                ? $"line {index + 1}: '{leftover}' without a matching block"
+                : $"line {index + 1}: unexpected end of script");
+        }
+        return nodes;
+    }
+
+    private static List<Node> ParseBlock(string[] lines, ref int index, int depth)
+    {
+        if (depth > MaxNesting) throw new ScriptException($"line {index + 1}: blocks are nested more than {MaxNesting} deep");
+        var nodes = new List<Node>();
+        while (index < lines.Length)
+        {
+            int lineNumber = index + 1;
+            string line = Strip(lines[index]);
+            if (line.Length == 0) { index++; continue; }
+            var t = Split(line);
+            string keyword = t[0].ToLowerInvariant();
+
+            // a terminator belongs to the block that opened it: hand it back instead of consuming it here
+            if (keyword is "endif" or "else" or "endforeach") return nodes;
+            index++;
+
+            switch (keyword)
+            {
+                case "if":
+                {
+                    if (t.Length < 2) throw new ScriptException($"line {lineNumber}: if needs a condition");
+                    var then = ParseBlock(lines, ref index, depth + 1);
+                    string condition = string.Join(" ", t.Skip(1));
+                    var otherwise = new List<Node>();
+                    int elseLine = 0;
+                    if (index < lines.Length)
+                    {
+                        var next = Split(Strip(lines[index]));
+                        if (next.Length > 0 && next[0].Equals("else", StringComparison.OrdinalIgnoreCase))
+                        {
+                            elseLine = index + 1;
+                            index++;
+                            otherwise = ParseBlock(lines, ref index, depth + 1);
+                            if (index >= lines.Length || !Is(Strip(lines[index]), "endif"))
+                                throw new ScriptException($"line {lineNumber}: if without endif");
+                            index++;
+                        }
+                        else if (Is(Strip(lines[index]), "endif")) index++;
+                        else throw new ScriptException($"line {lineNumber}: if without endif");
+                    }
+                    else throw new ScriptException($"line {lineNumber}: if without endif");
+                    nodes.Add(new If(lineNumber, condition, then, otherwise, elseLine));
+                    continue;
+                }
+                case "foreach":
+                {
+                    int asIndex = Array.FindIndex(t, a => a.Equals("as", StringComparison.OrdinalIgnoreCase));
+                    if (asIndex < 2 || asIndex + 1 >= t.Length)
+                        throw new ScriptException($"line {lineNumber}: use, for example, 'foreach folder as F'");
+                    string variable = t[asIndex + 1];
+                    var selector = t[1..asIndex];
+                    var body = ParseBlock(lines, ref index, depth + 1);
+                    if (index >= lines.Length || !Is(Strip(lines[index]), "endforeach"))
+                        throw new ScriptException($"line {lineNumber}: foreach without endforeach");
+                    index++;
+                    nodes.Add(new Foreach(lineNumber, selector, variable, body));
+                    continue;
+                }
+                default:
+                    nodes.Add(new Statement(lineNumber, line));
+                    continue;
+            }
+        }
+        return nodes;
+    }
+
+    private static bool Is(string line, string keyword) =>
+        line.Length > 0 && Split(line)[0].Equals(keyword, StringComparison.OrdinalIgnoreCase);
+
+    private static string First(string line) => Split(Strip(line)).FirstOrDefault() ?? "";
+
+    /// <summary>
+    /// Splits on whitespace, respecting double quotes. Quoting is not a nicety here: a Bosch folder name is a sentence
+    /// ("ABKVP: 1.50 Ansteuerung Bremskraftverstärker-Pumpe"), so <c>select folder "$F"</c> has to stay one argument.
+    /// </summary>
+    private static string[] Split(string line)
+    {
+        var parts = new List<string>();
+        var current = new StringBuilder();
+        bool quoted = false;
+        foreach (char c in line)
+        {
+            if (c == '"') { quoted = !quoted; continue; }
+            if (!quoted && char.IsWhiteSpace(c))
+            {
+                if (current.Length > 0) { parts.Add(current.ToString()); current.Clear(); }
+                continue;
+            }
+            current.Append(c);
+        }
+        if (current.Length > 0) parts.Add(current.ToString());
+        return [.. parts];
+    }
 
     private static string Strip(string line)
     {
@@ -116,22 +236,207 @@ public static class MapScript
         return line.Trim();
     }
 
-    private static (int Changed, string? Note) Execute(string line, ScriptContext ctx, List<MapDefinition> selection)
+    // ---------------- execution ----------------
+
+    private static void Execute(List<Node> nodes, State state, bool continueOnError, int steps = 0)
     {
-        var t = line.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+        foreach (var node in nodes)
+        {
+            if (state.Errors.Count > 0 && !continueOnError) return;
+            if (++steps > MaxSteps)
+            {
+                state.Errors.Add($"the script ran more than {MaxSteps} steps; stopped");
+                return;
+            }
+
+            try
+            {
+                switch (node)
+                {
+                    case Statement statement:
+                        RunStatement(statement, state);
+                        break;
+
+                    case If branch:
+                        if (Evaluate(branch.Condition, state))
+                            Execute(branch.Then, state, continueOnError, steps);
+                        else if (branch.Else.Count > 0)
+                            Execute(branch.Else, state, continueOnError, steps);
+                        break;
+
+                    case Foreach loop:
+                        foreach (string value in Iterate(loop.Selector, state))
+                        {
+                            if (state.Errors.Count > 0 && !continueOnError) return;
+                            if (++steps > MaxSteps)
+                            {
+                                state.Errors.Add($"the script ran more than {MaxSteps} steps; stopped");
+                                return;
+                            }
+                            state.Vars[loop.Variable] = value;
+                            Execute(loop.Body, state, continueOnError, steps);
+                        }
+                        break;
+                }
+            }
+            catch (ScriptException ex)
+            {
+                state.Errors.Add($"line {node.Line}: {ex.Message}");
+                if (!continueOnError) return;
+            }
+            catch (Exception ex) when (ex is InvalidOperationException or ArgumentException or FormatException
+                                          or OverflowException or IndexOutOfRangeException)
+            {
+                state.Errors.Add($"line {node.Line}: {ex.Message}");
+                if (!continueOnError) return;
+            }
+        }
+    }
+
+    private static void RunStatement(Statement statement, State state)
+    {
+        string line = Substitute(statement.Text, state);
+        var t = Split(line);
         string cmd = t[0].ToLowerInvariant();
 
-        // ---- selection ---------------------------------------------------------------------------------------
-        if (cmd is "select" or "clear")
+        // `let` is unambiguous; `set` is also the cell command, so it only assigns when an = is present
+        if (cmd == "let" || (cmd == "set" && line.Contains('=')))
         {
-            bool add = t.Length > 1 && t[^1].Equals("and", StringComparison.OrdinalIgnoreCase);
-            var matches = cmd == "clear" ? [] : Select(t, ctx);
-            if (!add) selection.Clear();
-            selection.AddRange(matches.Where(m => !selection.Contains(m)));
-            return (0, cmd == "clear" ? "selection cleared" : $"selected {selection.Count} map(s)");
+            // `let gain = 5` — the `=` is optional for let, so `let gain 5` works too
+            var parts = t.Skip(1).Where(p => p != "=").ToArray();
+            if (parts.Length < 2) throw new ScriptException("let needs a name and a value: let gain = 5");
+            state.Vars[parts[0]] = string.Join(" ", parts.Skip(1));
+            return;
+        }
+        if (cmd == "echo" || cmd == "log")
+        {
+            state.Context.Log.Add(string.Join(" ", t.Skip(1)));
+            state.CommandsRun++;
+            return;
         }
 
-        // ---- edits -------------------------------------------------------------------------------------------
+        var (changed, note) = ExecuteCommand(line, state.Context, state.Selection);
+        state.CommandsRun++;
+        state.CellsChanged += changed;
+        if (note != null) state.Context.Log.Add(note);
+    }
+
+    /// <summary>
+    /// Replaces <c>$name</c> with its value. <c>$count</c> is always the size of the current selection, which is what a
+    /// condition or an echo almost always wants. An unknown variable is left as it is, so the mistake is visible.
+    /// </summary>
+    private static string Substitute(string line, State state)
+    {
+        if (!line.Contains('$')) return line;
+        var sb = new StringBuilder(line.Length);
+        for (int i = 0; i < line.Length; i++)
+        {
+            if (line[i] != '$' || i + 1 >= line.Length) { sb.Append(line[i]); continue; }
+            int start = i + 1, end = start;
+            while (end < line.Length && (char.IsLetterOrDigit(line[end]) || line[end] == '_')) end++;
+            string name = line[start..end];
+            if (name.Equals("count", StringComparison.OrdinalIgnoreCase))
+            {
+                sb.Append(state.Selection.Count.ToString(CultureInfo.InvariantCulture));
+                i = end - 1;
+                continue;
+            }
+            if (name.Length > 0 && state.Vars.TryGetValue(name, out string? value))
+            {
+                sb.Append(value);
+                i = end - 1;
+            }
+            else sb.Append(line[i]);
+        }
+        return sb.ToString();
+    }
+
+    /// <summary>Evaluates a condition: <c>count &gt; 10</c>, <c>count = 0</c>, <c>empty</c>, <c>exists KFMIOP</c>.</summary>
+    private static bool Evaluate(string condition, State state)
+    {
+        var t = Split(Substitute(condition, state));
+        if (t.Length == 0) throw new ScriptException("if needs a condition");
+        string first = t[0].ToLowerInvariant();
+
+        if (first is "empty" or "nothing") return state.Selection.Count == 0;
+        if (first is "any") return state.Selection.Count > 0;
+        if (first is "exists" or "has")
+        {
+            if (t.Length < 2) throw new ScriptException("exists needs a map name or pattern");
+            return state.Context.Maps.Any(m => Glob(m.Name, t[1]));
+        }
+        if (first == "folder")
+        {
+            if (t.Length < 2) throw new ScriptException("folder needs a name or pattern");
+            return state.Context.Maps.Any(m => Glob(m.Folder, t[1]));
+        }
+
+        // count <op> number, and the same shape with `maps`
+        double left = first is "count" or "maps" ? state.Selection.Count : Number(t[0]);
+        if (t.Length == 1) return left > 0;
+        string op = t[1];
+        double right = t.Length > 2 ? Number(t[2]) : 0;
+        return op switch
+        {
+            ">" => left > right,
+            ">=" => left >= right,
+            "<" => left < right,
+            "<=" => left <= right,
+            "=" or "==" => Math.Abs(left - right) < 1e-9,
+            "!=" or "<>" => Math.Abs(left - right) > 1e-9,
+            _ => throw new ScriptException($"unknown comparison '{op}' (use > >= < <= = !=)"),
+        };
+    }
+
+    /// <summary>What a foreach iterates: folders, names, units, kinds, or the maps themselves.</summary>
+    private static IEnumerable<string> Iterate(string[] selector, State state)
+    {
+        if (selector.Length == 0) throw new ScriptException("foreach needs something to iterate: folder, name, unit, kind");
+        string by = selector[0].ToLowerInvariant();
+        var maps = state.Context.Maps;
+        return by switch
+        {
+            "folder" or "folders" => maps.Select(m => m.Folder).Where(f => f.Length > 0).Distinct().Order().ToList(),
+            "name" or "names" => (selector.Length > 1 ? maps.Where(m => Glob(m.Name, selector[1])) : maps)
+                .Select(m => m.Name).Distinct().Order().ToList(),
+            "unit" or "units" => maps.Select(m => m.Unit).Where(u => u.Length > 0).Distinct().Order().ToList(),
+            "kind" or "kinds" => maps.Select(m => m.Kind.ToString()).Distinct().Order().ToList(),
+            "map" or "maps" => (selector.Length > 1 ? maps.Where(m => Glob(m.Name, selector[1])) : maps)
+                .Select(m => m.Name).ToList(),
+            _ => throw new ScriptException($"foreach {by}: iterate over folder, name, unit, kind or maps"),
+        };
+    }
+
+    // ---------------- commands ----------------
+
+    private static (int Changed, string? Note) ExecuteCommand(string line, ScriptContext ctx, List<MapDefinition> selection)
+    {
+        var t = Split(line);
+        string cmd = t[0].ToLowerInvariant();
+
+        if (cmd is "select" or "filter" or "clear")
+        {
+            if (cmd == "clear")
+            {
+                selection.Clear();
+                return (0, "selection cleared");
+            }
+            if (cmd == "filter")
+            {
+                // narrows the current selection: the way to say "these folders, but only the KF* maps"
+                if (selection.Count == 0) throw new ScriptException("nothing is selected to filter");
+                var keep = Select(t, ctx).ToHashSet();
+                int before = selection.Count;
+                selection.RemoveAll(m => !keep.Contains(m));
+                return (0, $"filtered {before} → {selection.Count} map(s)");
+            }
+            bool add = t.Length > 1 && t[^1].Equals("and", StringComparison.OrdinalIgnoreCase);
+            var matches = Select(t, ctx);
+            if (!add) selection.Clear();
+            selection.AddRange(matches.Where(m => !selection.Contains(m)));
+            return (0, $"selected {selection.Count} map(s)");
+        }
+
         if (cmd is "set" or "add" or "mul" or "clamp" or "interpolate" or "smooth")
         {
             RequireSelection(selection);
@@ -163,7 +468,6 @@ public static class MapScript
             return (changed, what);
         }
 
-        // ---- checksums ---------------------------------------------------------------------------------------
         if (cmd == "checksums")
         {
             if (ctx.Checksums.Count == 0) throw new ScriptException("no checksums are defined for this project");
@@ -174,21 +478,16 @@ public static class MapScript
                 int bad = results.Count(r => !r.IsValid);
                 foreach (var r in results.Where(r => !r.IsValid))
                     ctx.Log.Add($"  {r.Block.Name}: stored 0x{r.Stored:X}, calculated 0x{r.Calculated:X}");
-                return (0, bad == 0
-                    ? $"checksums: all {results.Count} correct"
-                    : $"checksums: {bad} of {results.Count} wrong");
+                return (0, bad == 0 ? $"checksums: all {results.Count} correct" : $"checksums: {bad} of {results.Count} wrong");
             }
             if (action == "fix")
             {
                 int fixedBlocks = ctx.DryRun ? 0 : ChecksumEngine.FixAll(ctx.Image, ctx.Checksums);
-                return (0, ctx.DryRun
-                    ? "checksums: fix skipped (dry run)"
-                    : $"checksums: {fixedBlocks} block(s) corrected");
+                return (0, ctx.DryRun ? "checksums: fix skipped (dry run)" : $"checksums: {fixedBlocks} block(s) corrected");
             }
             throw new ScriptException($"unknown checksums action '{action}' (use verify or fix)");
         }
 
-        // ---- output ------------------------------------------------------------------------------------------
         if (cmd == "export")
         {
             string what = (Arg(t, 1) ?? "").ToLowerInvariant();
@@ -208,9 +507,6 @@ public static class MapScript
             throw new ScriptException($"unknown export '{what}' (use maps or rom)");
         }
 
-        if (cmd == "log")
-            return (0, string.Join(" ", t.Skip(1)));
-
         throw new ScriptException($"unknown command '{cmd}'");
     }
 
@@ -218,6 +514,7 @@ public static class MapScript
     {
         if (t.Length < 2) return ctx.Maps;
         string by = t[1].ToLowerInvariant();
+        if (by == "current") return ctx.Maps;
         if (by == "all") return ctx.Maps;
         string? pattern = Arg(t, 2);
         if (pattern == null) throw new ScriptException($"select {by} needs a value");
@@ -307,7 +604,7 @@ public static class MapScript
         return changed;
     }
 
-    private static int Clamp(MapAccessor acc, ScriptContext? ctx = null)
+    private static int Clamp(MapAccessor acc)
     {
         var map = acc.Map;
         if (map.Min is null && map.Max is null) return 0;
@@ -352,10 +649,10 @@ public static class MapScript
         return changed;
     }
 
-    /// <summary>Writes one cell unless this is a dry run, and reports whether it really changed.</summary>
     private static void WriteRaw(MapAccessor acc, int row, int col, double raw) =>
         acc.Image.WriteRaw(acc.Map.CellOffset(row, col), acc.Map.CellType, acc.Map.Endianness, raw);
 
+    /// <summary>Writes one cell unless this is a dry run, and reports whether it really changed.</summary>
     private static bool Continue(MapAccessor acc, ScriptContext ctx, int row, int col, double target, bool differs)
     {
         if (!differs) return false;

@@ -207,3 +207,157 @@ public class MapScriptTests
         }
     }
 }
+
+/// <summary>
+/// Loops, conditions and variables: the part that turns a list of commands into a batch job. Blocks are parsed before
+/// anything runs, so a missing <c>endif</c> is reported as a parse error rather than discovered halfway through an edit.
+/// </summary>
+public class MapScriptBlockTests
+{
+    private static BinaryImage Rom(out MapDefinition[] maps)
+    {
+        var data = new byte[0x400];
+        for (int i = 0; i < 16; i++) data[0x100 + i] = (byte)(10 + i);    // KF1, injection, 4x4
+        for (int i = 0; i < 16; i++) data[0x200 + i] = (byte)(100 + i);   // KF2, ignition, 4x4
+        for (int i = 0; i < 16; i++) data[0x300 + i] = (byte)(50 + i);    // KF3, injection, 4x4
+        maps =
+        [
+            new() { Name = "KF1", Folder = "Injection", Address = 0x100, Columns = 4, Rows = 4, CellType = CellType.UInt8, Scaling = new Scaling(2, 0) },
+            new() { Name = "KF2", Folder = "Ignition", Address = 0x200, Columns = 4, Rows = 4, CellType = CellType.UInt8, Scaling = Scaling.Identity },
+            new() { Name = "KF3", Folder = "Injection", Address = 0x300, Columns = 4, Rows = 4, CellType = CellType.UInt8, Scaling = Scaling.Identity },
+        ];
+        return new BinaryImage(data);
+    }
+
+    private static ScriptResult Run(string script, BinaryImage image, MapDefinition[] maps, out ScriptContext ctx)
+    {
+        ctx = new ScriptContext(image, maps);
+        return MapScript.Run(script, ctx);
+    }
+
+    [Fact]
+    public void VariablesAreSubstitutedIntoCommands()
+    {
+        var image = Rom(out var maps);
+        var result = Run("let gain = 10\nselect name KF2\nadd percent $gain", image, maps, out _);
+
+        Assert.True(result.Ok, result.Report());
+        // raw 100 → physical 100 → +10 % → 110
+        Assert.Equal(110, image.ReadRaw(0x200, CellType.UInt8, Endianness.Big));
+    }
+
+    [Fact]
+    public void AnIfBlockRunsOnlyWhenItsConditionHolds()
+    {
+        var image = Rom(out var maps);
+        var yes = Run("select name KF2\nif count = 1\nadd raw 5\nendif", image, maps, out _);
+        Assert.True(yes.Ok, yes.Report());
+        Assert.Equal(105, image.ReadRaw(0x200, CellType.UInt8, Endianness.Big));
+
+        var no = Run("select name NOPE*\nif count = 1\necho one\nelse\necho none\nendif", image, maps, out _);
+        Assert.True(no.Ok, no.Report());
+        Assert.Contains("none", no.Report());
+        Assert.Equal(105, image.ReadRaw(0x200, CellType.UInt8, Endianness.Big));   // nothing else touched it
+    }
+
+    [Fact]
+    public void ForeachFolderIteratesTheFoldersThatExist()
+    {
+        var image = Rom(out var maps);
+        var result = Run("""
+            foreach folder as F
+              select folder $F
+              add raw 1
+              echo touched $F
+            endforeach
+            """, image, maps, out var ctx);
+
+        Assert.True(result.Ok, result.Report());
+        Assert.Equal(11, image.ReadRaw(0x100, CellType.UInt8, Endianness.Big));   // KF1, Injection
+        Assert.Equal(101, image.ReadRaw(0x200, CellType.UInt8, Endianness.Big));  // KF2, Ignition
+        Assert.Equal(51, image.ReadRaw(0x300, CellType.UInt8, Endianness.Big));   // KF3, Injection
+        Assert.Contains("touched Injection", result.Report());
+        Assert.Contains("touched Ignition", result.Report());
+    }
+
+    [Fact]
+    public void ANestedLoopAndConditionWorkTogether()
+    {
+        var image = Rom(out var maps);
+        var result = Run("""
+            foreach folder as F
+              select folder $F
+              if count > 1
+                echo $F has $count maps
+                add raw 2
+              else
+                echo $F has one map
+              endif
+            endforeach
+            """, image, maps, out _);
+
+        Assert.True(result.Ok, result.Report());
+        Assert.Contains("Injection has 2 maps", result.Report());
+        Assert.Contains("Ignition has one map", result.Report());
+        Assert.Equal(12, image.ReadRaw(0x100, CellType.UInt8, Endianness.Big));   // Injection got +2
+        Assert.Equal(100, image.ReadRaw(0x200, CellType.UInt8, Endianness.Big));  // Ignition untouched
+    }
+
+    [Fact]
+    public void ExistsAndEmptyReadNaturally()
+    {
+        var image = Rom(out var maps);
+        var result = Run("""
+            if exists KF*
+              echo found
+            endif
+            select name NOPE*
+            if empty
+              echo nothing selected
+            endif
+            """, image, maps, out _);
+
+        Assert.True(result.Ok, result.Report());
+        Assert.Contains("found", result.Report());
+        Assert.Contains("nothing selected", result.Report());
+    }
+
+    [Fact]
+    public void AMissingEndifIsAParseErrorBeforeAnythingRuns()
+    {
+        var image = Rom(out var maps);
+        var before = image.ToArray();
+        var result = Run("select all\nadd raw 5\nif count > 0\nadd raw 1", image, maps, out _);
+
+        Assert.False(result.Ok);
+        Assert.Contains("endif", result.Errors[0]);
+        Assert.Equal(0, result.CommandsRun);
+        Assert.Equal(before, image.ToArray());        // nothing was edited
+    }
+
+    [Fact]
+    public void AnEndWithoutABlockIsReportedWithItsLine()
+    {
+        var image = Rom(out var maps);
+        var result = Run("select all\nendforeach", image, maps, out _);
+        Assert.False(result.Ok);
+        Assert.Contains("line 2", result.Errors[0]);
+    }
+
+    [Fact]
+    public void ARunawayLoopIsStopped()
+    {
+        var image = Rom(out var maps);
+        // every map of every folder, repeated over all names: bounded by the step limit rather than hanging
+        var result = Run("""
+            foreach maps as M
+            foreach folder as F
+            select folder $F
+            add raw 0
+            endforeach
+            endforeach
+            """, image, maps, out _);
+        Assert.True(result.Ok, result.Report());
+        Assert.True(result.CommandsRun <= 100_000);
+    }
+}

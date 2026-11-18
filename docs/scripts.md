@@ -50,6 +50,8 @@ Drop `--dry-run` and add `--write-rom out.bin`: 17,606 cells change, 7 checksum 
 | `select address 0x1C08E` | the map at an offset |
 | `clear` | select nothing |
 | … `and` | add to the current selection instead of replacing it (`select name KF1 and`) |
+| `filter name KF*` | **narrow** the current selection, the way to say "these folders, but only these maps" |
+| `clear` | select nothing |
 
 ### Editing
 
@@ -79,9 +81,39 @@ image, so a script that changes nothing leaves an untouched file.
 | `export rom out.bin` | write the image |
 | `log some text` | put a line in the report |
 
+## Variables, conditions and loops
+
+```
+let gain = 3
+foreach folder as F
+  select folder "$F"
+  filter name KF*
+  if count > 0
+    add percent $gain
+    echo $F: $count map(s) +$gain%
+  endif
+endforeach
+checksums fix
+```
+
+| Construct | Meaning |
+| --- | --- |
+| `let name = value` | a variable; `$name` is substituted in any later line (`let` also accepts `let name value`) |
+| `$count` | always the size of the current selection |
+| `if count > 10` … `else` … `endif` | comparisons `> >= < <= = !=`, plus `empty`, `any`, `exists NAME`, `folder NAME` |
+| `foreach folder as F` … `endforeach` | iterate over `folder`, `name [pattern]`, `unit`, `kind` or `maps [pattern]` |
+
+Blocks nest up to 8 deep, the whole run is capped at 100,000 steps, and blocks are parsed before anything executes: a
+missing `endif` is a parse error, not a half-finished edit. **Quote anything that contains spaces** — a Bosch folder name
+is a sentence, so `select folder "$F"` is the normal form.
+
+`select` replaces the selection and `filter` narrows it. Inside a loop this distinction is what makes a job expressible:
+select the folder, then filter to the maps you mean.
+
 ## Rules of the language
 
 * `#` or `//` starts a comment; blank lines are ignored.
+* Double quotes group an argument containing spaces: `select name "KF MIOP"`.
 * Numbers are decimal or `0x` hex; a trailing `%` is accepted and means percent.
 * An unknown command, a missing selection or a bad argument stops the script with the line number. `--continue` keeps going
   and reports every error.

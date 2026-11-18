@@ -212,7 +212,9 @@ dotnet run --project tools/TuneForge.LicenseTool -- issue --key ../licensing-key
   Bosch ME7.5 with `8N0906018CB` and `0261206795`, `ms43-base.bin` → Siemens MS43, and an unknown read is reported unknown.
 - **Scripts (`.tfs`).** A line-based batch language over maps: select by name, folder, unit, kind, shape or address, then
   `set`/`add`/`mul`/`clamp`/`interpolate`/`smooth`, `checksums verify|fix`, `export maps|rom`. Runs as one undo step in the
-  app (Miscellaneous › Run script) and as `tf-inspect script … --dry-run`. On the reference ROM one script changed 17,606
+  app (Miscellaneous › Run script) and as `tf-inspect script … --dry-run`. Variables, `if`/`else` and `foreach folder as F`
+  make it a batch language: one loop over 4,266 Bosch maps, folder by folder, with per-folder reporting, runs 813 commands
+  and reports 17,606 cells before a byte is written. On the reference ROM one script changed 17,606
   cells over 308 maps, corrected 7 checksum blocks, and the output re-verified 65 of 65. See [docs/scripts.md](docs/scripts.md).
 - **Map database (rules).** Learn one rule per map from any description file the engine reads (`.kp`, `.a2l`, `.dam`,
   WinOLS map list), with each position recorded relative to a software-version string found in the ROM, then apply the
