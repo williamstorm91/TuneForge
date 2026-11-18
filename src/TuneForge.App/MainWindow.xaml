@@ -69,6 +69,7 @@
                     <MenuItem Header="Map import: Bosch _DAMOS text (.dam)…" Click="ImportDamos_Click" />
                     <MenuItem Header="Map import: WinOLS map pack (_.kp)…" Click="ImportKp_Click" />
                     <MenuItem Header="Map import: WinOLS map list (.csv)…" Click="ImportWinOlsCsv_Click" />
+                    <MenuItem Header="Update map list from a definition file…" Click="SyncDefinitions_Click" ToolTip="Correct the project's definitions from a .kp/.a2l/.dam/.csv/.json, matched by name" />
                     <Separator />
                     <MenuItem Header="Map database: _learn from this project…" Click="LearnMapDatabase_Click" />
                     <MenuItem Header="Map database: _apply to this original…" Click="ApplyMapDatabase_Click" />

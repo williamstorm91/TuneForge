@@ -1147,6 +1147,48 @@ public partial class MainWindow : Window
     }
 
     /// <summary>Writes the definitions as JSON: typed and nested, so a script or another tool can read it.</summary>
+    /// <summary>
+    /// Corrects the project's definitions from a definition file, matched by name: the job after a definition set was fixed
+    /// elsewhere. The report says what moved, what was added and what the file does not mention, and the whole update is one
+    /// undo step.
+    /// </summary>
+    private void SyncDefinitions_Click(object sender, RoutedEventArgs e)
+    {
+        if (_project == null || _project.Maps.Count == 0)
+        {
+            MessageBox.Show(this, "Open a project with definitions first.", "Update map list", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+        var dlg = new OpenFileDialog
+        {
+            Filter = "Definitions (*.kp;*.a2l;*.dam;*.csv;*.json)|*.kp;*.a2l;*.dam;*.csv;*.json|All files (*.*)|*.*",
+        };
+        if (dlg.ShowDialog(this) != true) return;
+        try
+        {
+            var incoming = MapListSync.Load(dlg.FileName, _project.Original.Image.Length);
+            SyncReport report = null!;
+            using (History?.Begin("Update map list"))
+            {
+                RecordDefinitions("Update map list from " + Path.GetFileName(dlg.FileName), () => report = MapListSync.Apply(_project, incoming));
+                if (report.Changed > 0) OnEdited();
+            }
+            RebuildMapRows();
+            MessageBox.Show(this,
+                $"{Path.GetFileName(dlg.FileName)}: {report.Summary}." +
+                (report.Updated.Count > 0 ? Environment.NewLine + Environment.NewLine + "Updated:" + Environment.NewLine +
+                    string.Join(Environment.NewLine, report.Updated.Take(12)) : "") +
+                (report.Missing.Count > 0 ? Environment.NewLine + Environment.NewLine +
+                    $"{report.Missing.Count} project map(s) are not in the file and were left alone." : ""),
+                "Update map list", MessageBoxButton.OK, MessageBoxImage.Information);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or FormatException)
+        {
+            MessageBox.Show(this, "Could not apply the file:" + Environment.NewLine + ex.Message,
+                "Update map list", MessageBoxButton.OK, MessageBoxImage.Error);
+        }
+    }
+
     private void ExportMapListJson_Click(object sender, RoutedEventArgs e)
     {
         if (_project == null) return;

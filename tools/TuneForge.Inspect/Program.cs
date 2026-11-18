@@ -52,6 +52,7 @@ switch (command)
     case "projects": return ProjectsCommand(path, rest, ValueOf("--properties"), Has("--commit"), Has("--no-backup"), ValueOf("--only"), limit);
     case "identify": return IdentifyCommand(path);
     case "medc17": return Medc17Command(path, limit);
+    case "sync": return SyncCommand(path, rest.FirstOrDefault(), limit);
     case "scan": return ScanCommand(path, ValueOf("--db"), ValueOf("--out"), Has("--flat"), Has("--all"));
     default: Usage(); return 2;
 }
@@ -91,6 +92,7 @@ void Usage()
                                          write definitions as an ASAM MCD-2 MC (A2L) file
           xdf <defs> --out file.xdf [--rom rom.bin]
                                          write definitions (.kp/.a2l/.dam/.csv) as a TunerPro XDF
+          sync <rom> <defs> [--limit N]  what a definition file would change against the definitions the rom implies
           medc17 <file> [--limit N]      read the MEDC17/EDC17 checksum tables a file declares, and check them
           identify <file>                what ECU is this? family, part numbers, software strings
           scan <folder> [--db x.mapdb] [--out report.csv] [--flat] [--all]
@@ -691,6 +693,30 @@ int XdfCommand(List<string> rest, string defs, string? outPath)
     return sameAddress == maps.Count ? 0 : 1;
 
     int limitOf() => 5;
+}
+
+int SyncCommand(string romPath, string? defsPath, int limit)
+{
+    if (defsPath == null) { Usage(); return 2; }
+    BinaryImage image;
+    try { image = new BinaryImage(FirmwareFile.Load(romPath).Data); }
+    catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException)
+    {
+        Console.Error.WriteLine($"{romPath}: {ex.Message}");
+        return 1;
+    }
+    List<MapDefinition> incoming;
+    try { incoming = TuneForge.Core.Import.MapListSync.Load(defsPath, image.Length); }
+    catch (Exception ex) when (ex is FormatException or IOException or InvalidDataException)
+    {
+        Console.Error.WriteLine($"{Path.GetFileName(defsPath)}: {ex.Message}");
+        return 1;
+    }
+    Console.WriteLine($"{Path.GetFileName(defsPath)}: {incoming.Count} definition(s)");
+    foreach (var map in incoming.Take(limit))
+        Console.WriteLine($"  0x{map.Address:X6} {map.Columns,3}x{map.Rows,-3} {map.CellType,-7} {Trunc(map.Name, 26),-26} {Trunc(map.Folder, 22)}");
+    Console.WriteLine("  (the app applies these to an open project: Export & import > update map list)");
+    return 0;
 }
 
 int Medc17Command(string path, int limit)

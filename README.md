@@ -171,6 +171,10 @@ dotnet run --project tools/TuneForge.LicenseTool -- issue --key ../licensing-key
 
 - **Rename maps across all projects.** A naming convention that changed, applied to every `.tfp` in a folder, with a
   wildcard that keeps what it matched (`KF*` → `KF_*` turns KFMIOP into KF_MIOP): dry run first, `.bak` beside each file.
+- **Update the map list from a corrected definition file.** Export & import › Update map list from a definition file
+  corrects the open project's definitions from a `.kp`/`.a2l`/`.dam`/`.csv`/`.json`, matched **by name** — the address is
+  what changed, so it cannot also be the key. It reports what moved, what was added, and which project maps the file does
+  not mention (left alone, never deleted), as one undo step.
 - **Map list as JSON.** Alongside the WinOLS CSV list, definitions export as typed JSON that reads back what it writes — so
   a set of definitions can live in a repository and be diffed.
 - **MEDC17/EDC17 reporter.** `tf-inspect medc17 <rom>` reads the checksum tables a MEDC17 image declares — block signature,
