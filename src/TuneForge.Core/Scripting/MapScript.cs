@@ -24,6 +24,12 @@ public sealed class ScriptContext
     /// <summary>Compute and report, but do not write to the image. Numbers a dry run would change are real.</summary>
     public bool DryRun { get; init; }
 
+    /// <summary>
+    /// The image to compare against, for <c>select changed</c>. The app passes the comparison version (or the original when
+    /// none is chosen), so a script can act on "what this tune touched" rather than on a name pattern.
+    /// </summary>
+    public BinaryImage? Comparison { get; init; }
+
     public CultureInfo Culture { get; init; } = CultureInfo.InvariantCulture;
 }
 
@@ -516,6 +522,7 @@ public static class MapScript
         string by = t[1].ToLowerInvariant();
         if (by == "current") return ctx.Maps;
         if (by == "all") return ctx.Maps;
+        if (by == "changed") return Changed(ctx);
         string? pattern = Arg(t, 2);
         if (pattern == null) throw new ScriptException($"select {by} needs a value");
         return by switch
@@ -526,8 +533,20 @@ public static class MapScript
             "kind" or "type" => ctx.Maps.Where(m => m.Kind.ToString().Equals(pattern, StringComparison.OrdinalIgnoreCase)),
             "shape" => ctx.Maps.Where(m => ShapeMatches(m, pattern)),
             "address" => ctx.Maps.Where(m => m.Address == (int)Number(pattern)),
-            _ => throw new ScriptException($"select {by}: unknown selector (all, name, folder, unit, kind, shape, address)"),
+            "changed" => Changed(ctx),
+            _ => throw new ScriptException($"select {by}: unknown selector (all, name, folder, unit, kind, shape, address, changed)"),
         };
+    }
+
+    /// <summary>Maps whose cells differ from the comparison image; an error when there is nothing to compare with.</summary>
+    private static IEnumerable<MapDefinition> Changed(ScriptContext ctx)
+    {
+        if (ctx.Comparison == null)
+            throw new ScriptException("select changed needs a comparison image (the app passes the comparison version or the original)");
+        var changed = Compare.BinaryDiff.ChangedMaps(ctx.Comparison, ctx.Image, ctx.Maps)
+            .Select(c => c.Map)
+            .ToHashSet();
+        return ctx.Maps.Where(changed.Contains);
     }
 
     private static bool ShapeMatches(MapDefinition map, string pattern)

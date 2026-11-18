@@ -48,6 +48,7 @@ Drop `--dry-run` and add `--write-rom out.bin`: 17,606 cells change, 7 checksum 
 | `select kind curve\|map\|value` | by shape kind |
 | `select shape 16x16` | exact shape; `16x*` and `*x8` are allowed too |
 | `select address 0x1C08E` | the map at an offset |
+| `select changed` | the maps whose cells differ from the comparison image (the app passes the comparison version, or the original; `tf-inspect script --compare <rom>` passes one) |
 | `clear` | select nothing |
 | … `and` | add to the current selection instead of replacing it (`select name KF1 and`) |
 | `filter name KF*` | **narrow** the current selection, the way to say "these folders, but only these maps" |
@@ -80,6 +81,19 @@ image, so a script that changes nothing leaves an untouched file.
 | `export maps out.csv` | write the selection (or every map) as a WinOLS map list |
 | `export rom out.bin` | write the image |
 | `log some text` | put a line in the report |
+
+### Acting on what a tune touched
+
+```
+select changed
+echo $count map(s) differ from the comparison
+add percent 2
+```
+
+`select changed` is the script form of the "only maps that differ" tick in the editor. On the reference data, comparing a
+stage-1 copy with the original selects **265 maps** - the answer to "what did this file actually change", which is what a
+review or a second pass usually starts from. It needs a comparison image: the app supplies one, and `tf-inspect` takes
+`--compare <rom>`.
 
 ## Variables, conditions and loops
 

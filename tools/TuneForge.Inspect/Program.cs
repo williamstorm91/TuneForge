@@ -94,7 +94,8 @@ void Usage()
           scan <folder> [--db x.mapdb] [--out report.csv] [--flat] [--all]
                                          identify every ECU read in a folder; with --db, say which it already knows;
                                          --all also lists .a2l/.dam/.kp/.csv description files
-          script <rom> <file.tfs> [--maps <defs>] [--write-rom out.bin] [--dry-run] [--continue]
+          script <rom> <file.tfs> [--maps <defs>] [--compare <rom>] [--write-rom out.bin] [--dry-run] [--continue]
+                                         --compare gives 'select changed' something to compare against
                                          run a TuneForge script over the maps of a rom
                                          apply a rule database to a rom; --against scores it on known definitions
           kp <file.kp> [--rom rom.bin] [--limit N]
@@ -776,7 +777,18 @@ int ScriptCommand(string romPath, string? scriptPath, string? writeRomPath, bool
         }
     }
 
-    var ctx = new TuneForge.Core.Scripting.ScriptContext(image, maps) { DryRun = dryRun };
+    // --compare gives `select changed` something to compare against (the comparison version or the original)
+    BinaryImage? comparison = null;
+    if (ValueOf("--compare") is { } comparePath)
+    {
+        try { comparison = new BinaryImage(FirmwareFile.Load(comparePath).Data); }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException)
+        {
+            Console.Error.WriteLine($"{comparePath}: {ex.Message}");
+            return 1;
+        }
+    }
+    var ctx = new TuneForge.Core.Scripting.ScriptContext(image, maps) { DryRun = dryRun, Comparison = comparison };
     if (File.Exists(romPath))
     {
         // a script may fix checksums, but only if it knows them: --layout names a .tfchk or ME7Sum .ini

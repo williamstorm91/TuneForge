@@ -221,7 +221,8 @@ dotnet run --project tools/TuneForge.LicenseTool -- issue --key ../licensing-key
   app (Miscellaneous › Run script, which always shows a dry-run report before applying) and as
   `tf-inspect script … --dry-run`. Variables, `if`/`else` and `foreach folder as F`
   make it a batch language: one loop over 4,266 Bosch maps, folder by folder, with per-folder reporting, runs 813 commands
-  and reports 17,606 cells before a byte is written. On the reference ROM one script changed 17,606
+  and reports 17,606 cells before a byte is written. `select changed` acts on the maps that differ from the comparison
+  version instead of on a name pattern. On the reference ROM one script changed 17,606
   cells over 308 maps, corrected 7 checksum blocks, and the output re-verified 65 of 65. See [docs/scripts.md](docs/scripts.md).
 - **Map database (rules).** Learn one rule per map from any description file the engine reads (`.kp`, `.a2l`, `.dam`,
   WinOLS map list), with each position recorded relative to a software-version string found in the ROM, then apply the

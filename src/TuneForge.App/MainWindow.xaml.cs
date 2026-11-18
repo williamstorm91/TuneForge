@@ -1242,7 +1242,8 @@ public partial class MainWindow : Window
         }
 
         // dry run first: the report is the only way to see what a script would do, and it costs one pass over the maps
-        var dry = new ScriptContext(Current.Image, _project.Maps) { DryRun = true };
+        var comparison = (Comparison?.Image ?? _project.Original.Image);
+        var dry = new ScriptContext(Current.Image, _project.Maps) { DryRun = true, Comparison = comparison };
         dry.Checksums.AddRange(_project.Checksums);
         var preview = MapScript.Run(script, dry);
         if (!preview.Ok)
@@ -1256,7 +1257,7 @@ public partial class MainWindow : Window
                 "Script " + Path.GetFileName(dlg.FileName), MessageBoxButton.OKCancel, MessageBoxImage.Question) != MessageBoxResult.OK)
             return;
 
-        var ctx = new ScriptContext(Current.Image, _project.Maps);
+        var ctx = new ScriptContext(Current.Image, _project.Maps) { Comparison = comparison };
         ctx.Checksums.AddRange(_project.Checksums);
         ScriptResult result;
         using (History?.Begin("Run script " + Path.GetFileName(dlg.FileName)))

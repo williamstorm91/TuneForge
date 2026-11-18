@@ -345,6 +345,35 @@ public class MapScriptBlockTests
     }
 
     [Fact]
+    public void SelectChangedFindsWhatATuneTouched()
+    {
+        var original = Rom(out var maps);
+        var tuned = new BinaryImage(original.ToArray());
+        // a tune that changed KF1 and KF3 but not KF2
+        for (int i = 0; i < 16; i++) tuned.WriteBytes(0x100 + i, [(byte)(50 + i)]);
+        tuned.WriteBytes(0x300, [1, 2, 3]);
+
+        var ctx = new ScriptContext(tuned, maps) { Comparison = original };
+        var result = MapScript.Run("select changed\nadd raw 1", ctx);
+
+        Assert.True(result.Ok, result.Report());
+        Assert.Contains("selected 2 map(s)", result.Report());
+        // the untouched map keeps its value; the two changed maps moved by one raw count
+        Assert.Equal(100, tuned.ReadRaw(0x200, CellType.UInt8, Endianness.Big));
+        // the command applies to a whole selected map, not only to its changed cells: KF1's 16 and KF3's 16
+        Assert.Equal(32, result.CellsChanged);
+    }
+
+    [Fact]
+    public void SelectChangedWithoutAComparisonIsAnError()
+    {
+        var image = Rom(out var maps);
+        var result = Run("select changed", image, maps, out _);
+        Assert.False(result.Ok);
+        Assert.Contains("comparison", result.Errors[0]);
+    }
+
+    [Fact]
     public void ARunawayLoopIsStopped()
     {
         var image = Rom(out var maps);
