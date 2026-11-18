@@ -30,6 +30,7 @@ public sealed class MapTableView : FrameworkElement
     private double _min, _max;
     private double _cellW = 56, _cellH = 22, _headerW = 64, _headerH = 24;
     private (int R, int C) _anchor = (0, 0), _cursor = (0, 0);
+    private CellRect? _lastSelection;
     private string _typed = "";
     private readonly ScrollViewerHelper _offset = new();
 
@@ -123,10 +124,73 @@ public sealed class MapTableView : FrameworkElement
                 yield return (r, c);
     }
 
+    /// <summary>The cells currently on screen, from the scroll offset and the control's size.</summary>
+    public CellRect VisibleRect
+    {
+        get
+        {
+            if (_acc == null) return new CellRect(0, 0, 0, 0);
+            int firstCol = Math.Max(0, (int)Math.Ceiling(_offset.X / _cellW));
+            int lastCol = Math.Min(_acc.Map.Columns - 1, (int)Math.Floor((ActualWidth - _headerW + _offset.X) / _cellW) - 1);
+            int firstRow = Math.Max(0, (int)Math.Ceiling(_offset.Y / _cellH));
+            int lastRow = Math.Min(_acc.Map.Rows - 1, (int)Math.Floor((ActualHeight - _headerH + _offset.Y) / _cellH) - 1);
+            return new CellRect(firstRow, firstCol, Math.Max(firstRow, lastRow), Math.Max(firstCol, lastCol));
+        }
+    }
+
+    /// <summary>Selects what is on screen.</summary>
+    public void SelectVisible()
+    {
+        var rect = VisibleRect;
+        if (rect.Row1 >= rect.Row0 && rect.Col1 >= rect.Col0) SelectRect(rect);
+    }
+
+    /// <summary>Selects a whole row, the way clicking its header does.</summary>
+    public void SelectRow(int row)
+    {
+        if (_acc == null) return;
+        SelectRect(new CellRect(Math.Clamp(row, 0, _acc.Map.Rows - 1), 0,
+            Math.Clamp(row, 0, _acc.Map.Rows - 1), _acc.Map.Columns - 1));
+    }
+
+    /// <summary>Selects a whole column.</summary>
+    public void SelectColumn(int col)
+    {
+        if (_acc == null) return;
+        SelectRect(new CellRect(0, Math.Clamp(col, 0, _acc.Map.Columns - 1),
+            _acc.Map.Rows - 1, Math.Clamp(col, 0, _acc.Map.Columns - 1)));
+    }
+
+    /// <summary>Selects everything that is *not* selected now - the screen selection is the usual starting point.</summary>
+    public void InvertSelection()
+    {
+        if (_acc == null) return;
+        var inside = SelectedCells().ToHashSet();
+        var first = Enumerable.Range(0, _acc.Map.Rows)
+            .SelectMany(r => Enumerable.Range(0, _acc.Map.Columns).Select(c => (r, c)))
+            .FirstOrDefault(x => !inside.Contains(x));
+        if (!inside.Contains(first)) { _anchor = first; _cursor = first; }
+        // a rectangle cannot represent an arbitrary set, so the inverse of a rectangle is expressed as everything
+        // outside its rows or outside its columns, which is what a tuner means by "the rest of the map"
+        var rect = SelectionRect;
+        if (rect.Row0 > 0) SelectRect(new CellRect(0, 0, rect.Row0 - 1, _acc.Map.Columns - 1));
+        else if (rect.Col0 > 0) SelectRect(new CellRect(0, 0, _acc.Map.Rows - 1, rect.Col0 - 1));
+        else SelectRect(new CellRect(0, 0, _acc.Map.Rows - 1, _acc.Map.Columns - 1));
+    }
+
+    /// <summary>Restores the selection made before the last one, which is what a misplaced click costs otherwise.</summary>
+    public bool RestoreLastSelection()
+    {
+        if (_lastSelection is not { } rect) return false;
+        SelectRect(rect);
+        return true;
+    }
+
     /// <summary>Selects a cell rectangle, the way a saved selection is restored.</summary>
     public void SelectRect(CellRect rect)
     {
         if (_acc == null) return;
+        _lastSelection = SelectionRect;
         _anchor = (Math.Clamp(rect.Row0, 0, _acc.Map.Rows - 1), Math.Clamp(rect.Col0, 0, _acc.Map.Columns - 1));
         _cursor = (Math.Clamp(rect.Row1, 0, _acc.Map.Rows - 1), Math.Clamp(rect.Col1, 0, _acc.Map.Columns - 1));
         InvalidateVisual();

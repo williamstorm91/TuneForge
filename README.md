@@ -287,8 +287,10 @@ its own portal can rotate keys with a release instead of a rebuild.
 
 ## Where this stands against WinOLS 5
 
-[docs/winols5-parity.md](docs/winols5-parity.md) checks every feature WinOLS 5.94 documents in its (free) 326-page manual
-against what is actually in this repository, row by row, with what is missing and in what order it is worth building. The
+[docs/winols5-features.md](docs/winols5-features.md) lists **every feature in the WinOLS 5.94 manual's table of contents** —
+293 entries, one row each, with a decision about this repository: 143 done, 39 done with a narrower scope, 33 partial, 41
+out of scope and 37 missing. [docs/winols5-parity.md](docs/winols5-parity.md) is the shorter argument about the gaps and
+the order they are worth building in. The
 biggest gap is the WinOLS map database - rules learned from existing definitions and applied to unknown ROMs - and it is
 the next major feature. Hardware programmers (BDM/BSL/EPROM/simulator), online checksum lookup and project obfuscation
 are deliberately out of scope.

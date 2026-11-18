@@ -1152,6 +1152,69 @@ public partial class MainWindow : Window
     /// elsewhere. The report says what moved, what was added and what the file does not mention, and the whole update is one
     /// undo step.
     /// </summary>
+    // The Selection menu's shape commands: they only move the selection, so they need no undo and no dirty flag.
+    /// <summary>
+    /// Sets the folder of every map selected in the map list, which is how a set of definitions is reorganised after an
+    /// import put them all in one place. One undo step for the lot.
+    /// </summary>
+    private void MoveMaps_Click(object sender, RoutedEventArgs e)
+    {
+        if (_project == null) return;
+        var selected = MapList.SelectedItems.OfType<MapRow>().ToList();
+        if (selected.Count == 0) { StatusText.Text = "Select maps in the map list first."; return; }
+        string? folder = InputWindow.Ask(this, "Move maps", $"Folder for {selected.Count} map(s)", selected[0].Map.Folder);
+        if (folder == null) return;
+        folder = folder.Trim();
+        RecordDefinitions("Move maps", () =>
+        {
+            foreach (var row in selected) row.Map.Folder = folder;
+        });
+        RebuildMapRows();
+        _dirty = true;
+        UpdateTitle();
+        StatusText.Text = $"{selected.Count} map(s) moved to \"{(folder.Length > 0 ? folder : "(no folder)")}\".";
+    }
+
+    private void SelRow_Click(object sender, RoutedEventArgs e)
+    {
+        if (ActiveDoc is not { } doc) { StatusText.Text = "Open a map first."; return; }
+        doc.Table.SelectRow(doc.Table.SelectionRect.Row0);
+    }
+
+    private void SelColumn_Click(object sender, RoutedEventArgs e)
+    {
+        if (ActiveDoc is not { } doc) { StatusText.Text = "Open a map first."; return; }
+        doc.Table.SelectColumn(doc.Table.SelectionRect.Col0);
+    }
+
+    private void SelScreen_Click(object sender, RoutedEventArgs e)
+    {
+        if (ActiveDoc is not { } doc) { StatusText.Text = "Open a map first."; return; }
+        doc.Table.SelectVisible();
+        StatusText.Text = "Selected the cells on screen.";
+    }
+
+    private void SelNothing_Click(object sender, RoutedEventArgs e)
+    {
+        if (ActiveDoc is not { } doc) return;
+        var r = doc.Table.SelectionRect;
+        doc.Table.SelectRect(new CellRect(r.Row0, r.Col0, r.Row0, r.Col0));
+        StatusText.Text = "Selection collapsed to the first cell.";
+    }
+
+    private void SelInvert_Click(object sender, RoutedEventArgs e)
+    {
+        if (ActiveDoc is not { } doc) { StatusText.Text = "Open a map first."; return; }
+        doc.Table.InvertSelection();
+        StatusText.Text = "Selection inverted.";
+    }
+
+    private void SelRestore_Click(object sender, RoutedEventArgs e)
+    {
+        if (ActiveDoc is not { } doc) { StatusText.Text = "Open a map first."; return; }
+        StatusText.Text = doc.Table.RestoreLastSelection() ? "Previous selection restored." : "No earlier selection to restore.";
+    }
+
     /// <summary>Saves the selected cells of the open map with the project, under a name.</summary>
     private void SaveSelection_Click(object sender, RoutedEventArgs e)
     {

@@ -107,6 +107,7 @@
                 <MenuItem Header="_Translate map texts with a glossary…" Click="Translate_Click" ToolTip="German Bosch texts into English; the glossary is a CSV you can edit" />
                 <MenuItem Header="Du_plicate map" Click="DuplicateMap_Click" />
                 <MenuItem Header="De_lete map" Click="DeleteMap_Click" />
+                <MenuItem Header="_Move selected maps to a folder…" Click="MoveMaps_Click" ToolTip="Set the folder of every map selected in the map list" />
                 <Separator />
                 <MenuItem Header="Compare with another _map…" Click="CompareWithMap_Click" />
                 <MenuItem Header="Compare with the comparison _version" Click="CompareWithVersion_Click" />
@@ -154,6 +155,13 @@
                 <Separator />
                 <MenuItem Header="_Interpolate" InputGestureText="Ctrl+I" Click="SelInterpolate_Click" />
                 <MenuItem Header="_Again — repeat the last change" InputGestureText="F3" Click="SelAgain_Click" />
+                <Separator />
+                <MenuItem Header="Select _row" Click="SelRow_Click" />
+                <MenuItem Header="Select _column" Click="SelColumn_Click" />
+                <MenuItem Header="Select _screen" Click="SelScreen_Click" ToolTip="Select the cells currently on screen" />
+                <MenuItem Header="Select _nothing" Click="SelNothing_Click" />
+                <MenuItem Header="_Invert the selection" Click="SelInvert_Click" />
+                <MenuItem Header="Restore _last selection" Click="SelRestore_Click" ToolTip="Go back to the selection before the last one" />
                 <Separator />
                 <MenuItem Header="Save this _selection…" Click="SaveSelection_Click" ToolTip="Keep the selected cells with the project, under a name" />
                 <MenuItem Header="_Load a saved selection…" Click="LoadSelection_Click" ToolTip="Select the cells of a saved selection on this map" />
@@ -339,7 +347,7 @@
                     <DockPanel>
                         <TextBox x:Name="SearchBox" DockPanel.Dock="Top" Margin="8,8,8,4" Padding="4,3" TextChanged="SearchBox_TextChanged" ToolTip="Filter by name, folder, description or address" />
                         <CheckBox x:Name="ChangedOnly" DockPanel.Dock="Top" Margin="10,0,8,6" Content="Only maps that differ from the comparison" Click="ChangedOnly_Click" ToolTip="Show only maps whose cells changed against the comparison version or the original" />
-                        <ListView x:Name="MapList" BorderThickness="0" MouseDoubleClick="MapList_MouseDoubleClick" SelectionChanged="MapList_SelectionChanged" KeyDown="MapList_KeyDown">
+                        <ListView x:Name="MapList" SelectionMode="Extended" BorderThickness="0" MouseDoubleClick="MapList_MouseDoubleClick" SelectionChanged="MapList_SelectionChanged" KeyDown="MapList_KeyDown">
                             <ListView.GroupStyle>
                                 <GroupStyle>
                                     <GroupStyle.HeaderTemplate>
