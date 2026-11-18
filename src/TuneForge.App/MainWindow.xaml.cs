@@ -23,7 +23,6 @@ using TuneForge.Core.Maps;
 using TuneForge.Core.Export;
 using TuneForge.Core.Projects;
 using TuneForge.Core.Scripting;
-using TuneForge.Core.Projects;
 
 namespace TuneForge.App;
 

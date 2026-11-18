@@ -221,6 +221,21 @@ dotnet run --project tools/TuneForge.LicenseTool -- issue --key ../licensing-key
   database to unknowns: Export & import › Map database. On the reference data that is 4,266 rules, all 4,266 re-found at
   the pack's address and shape, and none of them fired on a Siemens MS43 image. See [docs/map-database.md](docs/map-database.md).
 
+## Verifying a change
+
+```
+powershell -ExecutionPolicy Bypass -File verify.ps1     # Windows
+./verify.sh                                            # Linux, macOS, CI
+```
+
+One command, five checks: the build must have no warnings, the .NET suite must pass, both PHP suites must pass, and the
+**staged tree** — exactly what git would commit, copied elsewhere — must build and test clean. That last step is why the
+script exists: a file that was never added, or a stale build output, cannot make a local green run lie. `TUNEFORGE_TESTDATA`
+is picked up automatically when the reference data is installed, so the tests that read real ROMs and description files
+actually run instead of skipping.
+
+Flags: `-SkipPhp` / `--skip-php` when PHP is not installed, `-SkipStage` / `--skip-stage` for a quick loop.
+
 ## Licensing
 
 The desktop app verifies signed licence keys offline (ECDSA P-256, `TF1-…`). Two ways to issue them:
