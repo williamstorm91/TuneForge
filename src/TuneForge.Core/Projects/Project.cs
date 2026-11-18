@@ -37,6 +37,25 @@ public sealed class ProjectVersion
     public BinaryImage Image { get; set; } = new([]);
 }
 
+/// <summary>
+/// A named cell selection on one map: "the top row of KFMIOP", saved so it can be selected again. WinOLS keeps these with
+/// the project, and so does this - a selection is part of how somebody works on a file, not a setting of the program.
+/// </summary>
+public sealed class SavedSelection
+{
+    public string Name { get; set; } = "";
+    public Guid MapId { get; set; }
+    public int Row0 { get; set; }
+    public int Col0 { get; set; }
+    public int Row1 { get; set; }
+    public int Col1 { get; set; }
+
+    public SavedSelection Clone() => (SavedSelection)MemberwiseClone();
+
+    /// <summary>Shape of the selection, for a list: "4x1 at (0,0)".</summary>
+    public string Describe() => $"{Math.Abs(Row1 - Row0) + 1}x{Math.Abs(Col1 - Col0) + 1} at ({Row0},{Col0})";
+}
+
 /// <summary>A tuning project: the original read, its modified versions, map definitions and checksum setup.</summary>
 public sealed class Project
 {
@@ -57,6 +76,9 @@ public sealed class Project
     public List<MapDefinition> Maps { get; } = [];
     public List<ChecksumBlock> Checksums { get; } = [];
     public List<Bookmark> Bookmarks { get; } = [];
+
+    /// <summary>Named cell selections, kept with the project so they travel with the file.</summary>
+    public List<SavedSelection> Selections { get; } = [];
 
     /// <summary>Adds a bookmark, or removes the one already at that offset. Returns the new bookmark or null.</summary>
     public Bookmark? ToggleBookmark(int offset, string note = "")

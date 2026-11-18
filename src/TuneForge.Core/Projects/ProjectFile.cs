@@ -37,7 +37,8 @@ public static class ProjectFile
         List<ChecksumBlock> Checksums,
         List<Bookmark>? Bookmarks = null,
         uint BaseAddress = 0,
-        FirmwareFormat SourceFormat = FirmwareFormat.Raw);
+        FirmwareFormat SourceFormat = FirmwareFormat.Raw,
+        List<SavedSelection>? Selections = null);
 
     public static void Save(Project project, string path)
     {
@@ -55,7 +56,7 @@ public static class ProjectFile
             .Select(v => new VersionEntry(v.Id, v.Name, v.Comment, v.Created, $"versions/{v.Id:N}.bin", v.Image.Sha256()))
             .ToList();
         var manifest = new Manifest(FormatVersion, project.Name, project.Info, project.Created, project.Modified,
-            project.SourceFileName, versions, project.Maps, project.Checksums, project.Bookmarks, project.BaseAddress, project.SourceFormat);
+            project.SourceFileName, versions, project.Maps, project.Checksums, project.Bookmarks, project.BaseAddress, project.SourceFormat, project.Selections);
 
         var entry = zip.CreateEntry("project.json", CompressionLevel.Optimal);
         using (var es = entry.Open())
@@ -111,6 +112,7 @@ public static class ProjectFile
         p.Maps.AddRange(m.Maps ?? []);
         p.Checksums.AddRange(m.Checksums ?? []);
         p.Bookmarks.AddRange(m.Bookmarks ?? []);
+        p.Selections.AddRange(m.Selections ?? []);
         return p;
     }
 }

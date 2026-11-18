@@ -154,6 +154,9 @@
                 <Separator />
                 <MenuItem Header="_Interpolate" InputGestureText="Ctrl+I" Click="SelInterpolate_Click" />
                 <MenuItem Header="_Again — repeat the last change" InputGestureText="F3" Click="SelAgain_Click" />
+                <Separator />
+                <MenuItem Header="Save this _selection…" Click="SaveSelection_Click" ToolTip="Keep the selected cells with the project, under a name" />
+                <MenuItem Header="_Load a saved selection…" Click="LoadSelection_Click" ToolTip="Select the cells of a saved selection on this map" />
                 <MenuItem Header="Sm_ooth" InputGestureText="Ctrl+M" Click="SelSmooth_Click" />
                 <MenuItem Header="_Fill with cursor value" Click="SelFill_Click" />
                 <MenuItem Header="Copy from _comparison" InputGestureText="Ctrl+R" Click="SelCopyCmp_Click" />

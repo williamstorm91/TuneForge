@@ -123,6 +123,16 @@ public sealed class MapTableView : FrameworkElement
                 yield return (r, c);
     }
 
+    /// <summary>Selects a cell rectangle, the way a saved selection is restored.</summary>
+    public void SelectRect(CellRect rect)
+    {
+        if (_acc == null) return;
+        _anchor = (Math.Clamp(rect.Row0, 0, _acc.Map.Rows - 1), Math.Clamp(rect.Col0, 0, _acc.Map.Columns - 1));
+        _cursor = (Math.Clamp(rect.Row1, 0, _acc.Map.Rows - 1), Math.Clamp(rect.Col1, 0, _acc.Map.Columns - 1));
+        InvalidateVisual();
+        ReportSelection();
+    }
+
     public void SelectAll()
     {
         if (_acc == null) return;

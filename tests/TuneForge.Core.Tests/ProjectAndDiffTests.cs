@@ -94,3 +94,39 @@ public class ProjectAndDiffTests
         Assert.Equal([new DiffRange(0x7FFF0, 0x7FFF1)], BinaryDiff.UnmappedChanges(p.Original.Image, mod, p.Maps));
     }
 }
+
+/// <summary>
+/// Saved cell selections travel with the project: a selection is part of how somebody works on a file, not a setting of the
+/// program, so it has to survive closing it and moving the file to another machine.
+/// </summary>
+public class SavedSelectionTests
+{
+    [Fact]
+    public void SelectionsSurviveAProjectRoundTrip()
+    {
+        var project = Project.FromBinary(new byte[0x100], "Audi");
+        var map = new TuneForge.Core.Maps.MapDefinition { Name = "KFMIOP", Address = 0x40, Columns = 8, Rows = 8 };
+        project.Maps.Add(map);
+        project.Selections.Add(new TuneForge.Core.Projects.SavedSelection
+        {
+            Name = "top row", MapId = map.Id, Row0 = 0, Col0 = 0, Row1 = 0, Col1 = 7,
+        });
+
+        using var stream = new MemoryStream();
+        ProjectFile.Save(project, stream);
+        stream.Position = 0;
+        var back = ProjectFile.Load(stream);
+
+        var saved = Assert.Single(back.Selections);
+        Assert.Equal("top row", saved.Name);
+        Assert.Equal(map.Id, saved.MapId);
+        Assert.Equal((0, 0, 0, 7), (saved.Row0, saved.Col0, saved.Row1, saved.Col1));
+    }
+
+    [Fact]
+    public void ASelectionDescribesItselfForAList()
+    {
+        var selection = new TuneForge.Core.Projects.SavedSelection { Row0 = 2, Col0 = 1, Row1 = 5, Col1 = 4 };
+        Assert.Equal("4x4 at (2,1)", selection.Describe());
+    }
+}

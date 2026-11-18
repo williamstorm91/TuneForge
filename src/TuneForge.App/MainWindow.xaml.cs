@@ -1152,6 +1152,43 @@ public partial class MainWindow : Window
     /// elsewhere. The report says what moved, what was added and what the file does not mention, and the whole update is one
     /// undo step.
     /// </summary>
+    /// <summary>Saves the selected cells of the open map with the project, under a name.</summary>
+    private void SaveSelection_Click(object sender, RoutedEventArgs e)
+    {
+        if (_project == null || ActiveDoc is not { } doc) { StatusText.Text = "Open a map first."; return; }
+        var rect = doc.Table.SelectionRect;
+        string? name = InputWindow.Ask(this, "Save selection", "Name (e.g. top row, idle area)", "selection " + (_project.Selections.Count + 1));
+        if (string.IsNullOrWhiteSpace(name)) return;
+        _project.Selections.Add(new SavedSelection
+        {
+            Name = name.Trim(), MapId = doc.Map.Id,
+            Row0 = rect.Row0, Col0 = rect.Col0, Row1 = rect.Row1, Col1 = rect.Col1,
+        });
+        _dirty = true;
+        UpdateTitle();
+        StatusText.Text = $"Selection \"{name.Trim()}\" saved ({rect.Row1 - rect.Row0 + 1}×{rect.Col1 - rect.Col0 + 1}).";
+    }
+
+    /// <summary>Restores a saved selection on the map it was made on.</summary>
+    private void LoadSelection_Click(object sender, RoutedEventArgs e)
+    {
+        if (_project == null || ActiveDoc is not { } doc) { StatusText.Text = "Open a map first."; return; }
+        var mine = _project.Selections.Where(s => s.MapId == doc.Map.Id).ToList();
+        if (mine.Count == 0)
+        {
+            MessageBox.Show(this, $"No saved selection for \"{doc.Map.Name}\"." + Environment.NewLine +
+                                  "Save one with Selection › Save this selection.", "Load selection",
+                MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+        var pick = new Dialogs.PickerWindow("Load selection", "Saved selections for this map",
+            mine.Select(s => new Dialogs.PickerWindow.Item(s, s.Name, s.Describe(), "")).ToList(),
+            ("Name", "Cells", "")) { Owner = this };
+        if (pick.ShowDialog() != true || pick.Selected is not SavedSelection chosen) return;
+        doc.Table.SelectRect(new CellRect(chosen.Row0, chosen.Col0, chosen.Row1, chosen.Col1));
+        StatusText.Text = $"Selection \"{chosen.Name}\" selected.";
+    }
+
     private void SyncDefinitions_Click(object sender, RoutedEventArgs e)
     {
         if (_project == null || _project.Maps.Count == 0)
