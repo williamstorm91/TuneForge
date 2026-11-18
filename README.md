@@ -169,6 +169,12 @@ dotnet run --project tools/TuneForge.LicenseTool -- issue --key ../licensing-key
 - **`tf-inspect`** (the verification CLI in `tools/`) gained `dam`, `layout`, `kp` and `csv`: both check a description against a ROM,
   and `dam` scores big- and little-endian reading by how many values land inside the limits the file states.
 
+- **Drop folder (AutoImport).** Miscellaneous › Drop folder: what arrived in a folder since last time, identified, with
+  one-double-click to open a read as its project or add it as a version. It checks again every minute while open, and the
+  state file lives in the folder so a scheduled `tf-inspect autoimport --commit` and the window agree on what is handled.
+- **Apply properties to all projects.** Miscellaneous › Apply properties to all projects writes a properties file into
+  every `.tfp` in a folder: a dry run lists what would change, and each rewritten project gets a `.bak` beside it, because
+  a bulk edit over a project folder needs an undo that survives closing the program.
 - **Search maps across projects.** Miscellaneous › Search maps across projects finds a definition (name, folder,
   description or unit) in every `.tfp` project under a folder, and opens the project on a double-click. A damaged project
   is reported and skipped, so one bad file cannot hide three hundred good ones.
@@ -212,7 +218,8 @@ dotnet run --project tools/TuneForge.LicenseTool -- issue --key ../licensing-key
   Bosch ME7.5 with `8N0906018CB` and `0261206795`, `ms43-base.bin` → Siemens MS43, and an unknown read is reported unknown.
 - **Scripts (`.tfs`).** A line-based batch language over maps: select by name, folder, unit, kind, shape or address, then
   `set`/`add`/`mul`/`clamp`/`interpolate`/`smooth`, `checksums verify|fix`, `export maps|rom`. Runs as one undo step in the
-  app (Miscellaneous › Run script) and as `tf-inspect script … --dry-run`. Variables, `if`/`else` and `foreach folder as F`
+  app (Miscellaneous › Run script, which always shows a dry-run report before applying) and as
+  `tf-inspect script … --dry-run`. Variables, `if`/`else` and `foreach folder as F`
   make it a batch language: one loop over 4,266 Bosch maps, folder by folder, with per-folder reporting, runs 813 commands
   and reports 17,606 cells before a byte is written. On the reference ROM one script changed 17,606
   cells over 308 maps, corrected 7 checksum blocks, and the output re-verified 65 of 65. See [docs/scripts.md](docs/scripts.md).

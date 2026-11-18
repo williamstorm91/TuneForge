@@ -1157,6 +1157,51 @@ public partial class MainWindow : Window
     /// step, and the report lists every command, so a script that does the wrong thing can be undone and read.
     /// </summary>
     /// <summary>
+    /// The drop folder: identifies what arrived since last time and lets it be added as a version (same size) or opened as
+    /// its own project. The state file lives in the folder, so a scheduled <c>tf-inspect autoimport --commit</c> and this
+    /// window agree on what has been handled.
+    /// </summary>
+    private void AutoImport_Click(object sender, RoutedEventArgs e)
+    {
+        var pick = new OpenFolderDialog { Title = "Drop folder with ECU reads" };
+        if (pick.ShowDialog(this) != true) return;
+
+        MapDatabase? database = null;
+        if (MessageBox.Show(this, "Check the files against a map database as well?", "Drop folder",
+                MessageBoxButton.YesNo, MessageBoxImage.Question) == MessageBoxResult.Yes)
+        {
+            var dlg = new OpenFileDialog { Filter = "TuneForge map database (*.mapdb)|*.mapdb" };
+            if (dlg.ShowDialog(this) == true)
+            {
+                try { database = MapDatabase.Load(dlg.FileName); }
+                catch (Exception ex) when (ex is IOException or FormatException)
+                {
+                    MessageBox.Show(this, "Could not read the database:" + Environment.NewLine + ex.Message,
+                        "Drop folder", MessageBoxButton.OK, MessageBoxImage.Warning);
+                }
+            }
+        }
+
+        var window = new Dialogs.AutoImportWindow(pick.FolderName, database,
+            currentImageLength: () => _project?.Original.Image.Length ?? 0,
+            openFile: path => OpenAny(path),
+            addVersion: (data, name) =>
+            {
+                if (_project == null) return;
+                AddVersion(new ProjectVersion
+                {
+                    Name = $"From drop folder: {System.IO.Path.GetFileNameWithoutExtension(name)}",
+                    Image = new BinaryImage(data),
+                    Comment = "Imported from the drop folder",
+                });
+                StatusText.Text = $"Version added from {name}.";
+            })
+        { Owner = this };
+        window.ShowDialog();
+        if (window.HandledCount > 0) _dirty = true;
+    }
+
+    /// <summary>
     /// Identifies every binary in a folder. A map database is optional, and is used only when the user picks one, so the
     /// scan answers "what are these files" without needing a database first.
     /// </summary>
@@ -1195,6 +1240,21 @@ public partial class MainWindow : Window
                 "Script", MessageBoxButton.OK, MessageBoxImage.Error);
             return;
         }
+
+        // dry run first: the report is the only way to see what a script would do, and it costs one pass over the maps
+        var dry = new ScriptContext(Current.Image, _project.Maps) { DryRun = true };
+        dry.Checksums.AddRange(_project.Checksums);
+        var preview = MapScript.Run(script, dry);
+        if (!preview.Ok)
+        {
+            MessageBox.Show(this, preview.Report(), "Script " + Path.GetFileName(dlg.FileName),
+                MessageBoxButton.OK, MessageBoxImage.Warning);
+            return;
+        }
+        if (MessageBox.Show(this,
+                preview.Report() + Environment.NewLine + Environment.NewLine + "Apply it?",
+                "Script " + Path.GetFileName(dlg.FileName), MessageBoxButton.OKCancel, MessageBoxImage.Question) != MessageBoxResult.OK)
+            return;
 
         var ctx = new ScriptContext(Current.Image, _project.Maps);
         ctx.Checksums.AddRange(_project.Checksums);
@@ -1436,6 +1496,56 @@ public partial class MainWindow : Window
     /// Searches the map definitions of every `.tfp` project in a folder: "which of my originals already defines KFMIOP".
     /// A hit can be opened as a project, which is the point - the answer is only useful if it takes you to the file.
     /// </summary>
+    /// <summary>
+    /// Writes a properties file into every project in a folder, showing what it would change first. Each rewritten project
+    /// gets a .bak beside it, because a bulk edit over a project folder needs an undo that survives closing the program.
+    /// </summary>
+    private void BatchProperties_Click(object sender, RoutedEventArgs e)
+    {
+        var propsDlg = new OpenFileDialog { Filter = "TuneForge properties (*.json)|*.json" };
+        if (propsDlg.ShowDialog(this) != true) return;
+        ProjectPropertiesFile properties;
+        try { properties = ProjectPropertiesFile.Load(propsDlg.FileName); }
+        catch (Exception ex) when (ex is IOException or FormatException)
+        {
+            MessageBox.Show(this, "Could not read the properties:" + Environment.NewLine + ex.Message,
+                "Apply properties", MessageBoxButton.OK, MessageBoxImage.Error);
+            return;
+        }
+        var pick = new OpenFolderDialog { Title = "Folder with .tfp projects" };
+        if (pick.ShowDialog(this) != true) return;
+
+        try
+        {
+            var preview = ProjectBatch.ApplyProperties(pick.FolderName, properties);
+            if (preview.Changed == 0)
+            {
+                MessageBox.Show(this, $"{preview.Files.Count} project(s) already match this file.", "Apply properties",
+                    MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+            string list = string.Join(Environment.NewLine, preview.Files.Where(f => f.Changes.Count > 0).Take(12)
+                .Select(f => $"  {Path.GetFileName(f.Path)}: {f.Changes.Count} change(s)"));
+            if (preview.Files.Count(f => f.Changes.Count > 0) > 12) list += Environment.NewLine + "  …";
+            if (MessageBox.Show(this,
+                    $"Apply to {preview.Changed} of {preview.Files.Count} project(s)?" + Environment.NewLine + Environment.NewLine +
+                    list + Environment.NewLine + Environment.NewLine + "Each rewritten project gets a .bak beside it.",
+                    "Apply properties", MessageBoxButton.OKCancel, MessageBoxImage.Question) != MessageBoxResult.OK) return;
+
+            var done = ProjectBatch.ApplyProperties(pick.FolderName, properties, commit: true);
+            StatusText.Text = $"{done.Written} project(s) updated, backups written beside them.";
+            if (done.Warnings.Count > 0)
+                MessageBox.Show(this, $"{done.Written} updated, {done.Warnings.Count} problem(s):" + Environment.NewLine +
+                                      string.Join(Environment.NewLine, done.Warnings.Take(10)),
+                    "Apply properties", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or DirectoryNotFoundException)
+        {
+            MessageBox.Show(this, "Could not run the batch:" + Environment.NewLine + ex.Message,
+                "Apply properties", MessageBoxButton.OK, MessageBoxImage.Error);
+        }
+    }
+
     private void SearchProjects_Click(object sender, RoutedEventArgs e)
     {
         var folder = new OpenFolderDialog { Title = "Folder with .tfp projects" };

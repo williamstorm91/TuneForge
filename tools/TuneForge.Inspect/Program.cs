@@ -48,6 +48,8 @@ switch (command)
     case "structure": return StructureCommand(path, ValueOf("--insert"), ValueOf("--delete"), ValueOf("--fill"), ValueOf("--out"));
     case "translate": return TranslateCommand(path, rest, ValueOf("--glossary"), ValueOf("--out"), ValueOf("--write-glossary"), limit);
     case "search": return SearchProjectsCommand(path, rest.FirstOrDefault() ?? "", Has("--flat"), limit);
+    case "autoimport": return AutoImportCommand(path, ValueOf("--db"), ValueOf("--state"), Has("--commit"), limit);
+    case "projects": return ProjectsCommand(path, rest, ValueOf("--properties"), Has("--commit"), Has("--no-backup"), ValueOf("--only"), limit);
     case "identify": return IdentifyCommand(path);
     case "scan": return ScanCommand(path, ValueOf("--db"), ValueOf("--out"), Has("--flat"), Has("--all"));
     default: Usage(); return 2;
@@ -72,6 +74,12 @@ void Usage()
           mapdb apply <rom> db.mapdb [--against <defs>] [--limit N]
           mapdb bulk <folder> db.mapdb --out <dir> [--combined]
                                          apply a database to every read in a folder, writing a map list per file
+          projects update <folder> --properties file.json [--commit] [--no-backup] [--only TEXT]
+          projects clone <source.tfp> <folder> [--commit] [--no-backup]
+                                         apply project properties to every .tfp in a folder (nothing is written
+                                         without --commit, and each rewritten project gets a .bak)
+          autoimport <folder> [--db x.mapdb] [--state file.json] [--commit] [--limit N]
+                                         what arrived in a drop folder since last time; --commit records it
           search <folder> [query] [--flat] [--limit N]
                                          find map definitions across .tfp projects in a folder
           translate <defs> [--glossary file.csv] [--out translated.csv] [--write-glossary builtin.csv]
@@ -379,6 +387,97 @@ int DamosCommand(string damosPath, string? romPath, bool little, int limit)
         }
         Console.WriteLine($"  {order,-6} byte order: {inRange:N0} of {checkedCells:N0} cells inside their stated limits" +
                           (checkedCells > 0 ? $" ({100.0 * inRange / checkedCells:F1}%)" : ""));
+    }
+    return 0;
+}
+
+int ProjectsCommand(string action, List<string> rest, string? propertiesPath, bool commit, bool noBackup, string? only, int limit)
+{
+    var options = new TuneForge.Core.Projects.ProjectBatch.Options { Backup = !noBackup, OnlyMatching = only ?? "" };
+    TuneForge.Core.Projects.BatchUpdateResult result;
+    try
+    {
+        switch (action.ToLowerInvariant())
+        {
+            case "update":
+            {
+                if (rest.Count < 1 || propertiesPath == null) { Usage(); return 2; }
+                var properties = TuneForge.Core.Projects.ProjectPropertiesFile.Load(propertiesPath);
+                result = TuneForge.Core.Projects.ProjectBatch.ApplyProperties(rest[0], properties, commit, options);
+                break;
+            }
+            case "clone":
+            {
+                if (rest.Count < 2) { Usage(); return 2; }
+                result = TuneForge.Core.Projects.ProjectBatch.CloneProperties(rest[0], rest[1], commit, options);
+                break;
+            }
+            default:
+                Usage();
+                return 2;
+        }
+    }
+    catch (Exception ex) when (ex is FormatException or IOException or InvalidDataException or DirectoryNotFoundException)
+    {
+        Console.Error.WriteLine(ex.Message);
+        return 1;
+    }
+
+    Console.WriteLine($"{result.Files.Count} project(s), {result.Changed} with changes, {result.Written} written" +
+                      (commit ? "" : " (dry run: nothing written, use --commit)"));
+    foreach (var file in result.Files.Where(f => f.Changes.Count > 0).Take(limit))
+    {
+        Console.WriteLine($"  {Trunc(Path.GetFileName(file.Path), 34),-34} {Trunc(file.Note, 20),-20} " +
+                          Trunc(string.Join("; ", file.Changes.Take(2)), 70));
+    }
+    foreach (var warning in result.Warnings.Take(limit)) Console.WriteLine($"  ! {warning}");
+    return result.Warnings.Count == 0 ? 0 : 1;
+}
+
+int AutoImportCommand(string folder, string? dbPath, string? statePath, bool commit, int limit)
+{
+    if (!Directory.Exists(folder))
+    {
+        Console.Error.WriteLine($"No such folder: {folder}");
+        return 1;
+    }
+    TuneForge.Core.Maps.MapDatabase? database = null;
+    if (dbPath != null)
+    {
+        try { database = TuneForge.Core.Maps.MapDatabase.Load(dbPath); }
+        catch (Exception ex) when (ex is FormatException or IOException or InvalidDataException)
+        {
+            Console.Error.WriteLine($"{Path.GetFileName(dbPath)}: {ex.Message}");
+            return 1;
+        }
+    }
+    string stateFile = statePath ?? AutoImport.DefaultStatePath(folder);
+    AutoImportState state;
+    try { state = AutoImportState.Load(stateFile); }
+    catch (Exception ex) when (ex is FormatException or IOException or InvalidDataException)
+    {
+        Console.Error.WriteLine($"{Path.GetFileName(stateFile)}: {ex.Message}");
+        return 1;
+    }
+
+    var pending = AutoImport.Scan(folder, state, database);
+    Console.WriteLine($"{Path.GetFullPath(folder)}: {pending.Count} new or changed file(s)" +
+                      (database != null ? $" (checked against \"{database.Name}\")" : ""));
+    foreach (var file in pending.Take(limit))
+        Console.WriteLine($"  {Trunc(file.Name, 34),-34} {file.Size,10:N0}  {file.Kind,-8} " +
+                          $"{Trunc(file.Identity.Summary, 20),-20} " +
+                          $"{(database != null ? $"{file.MapsNamed} maps" : ""),-12} {Trunc(string.Join(", ", file.Identity.PartNumbers.Take(2)), 24)}");
+    if (pending.Count > limit) Console.WriteLine($"  … and {pending.Count - limit} more");
+
+    if (commit && pending.Count > 0)
+    {
+        AutoImport.Remember(state, pending);
+        state.Save(stateFile);
+        Console.WriteLine($"recorded in {stateFile}");
+    }
+    else if (pending.Count > 0)
+    {
+        Console.WriteLine("nothing recorded (use --commit): the same files will be reported again.");
     }
     return 0;
 }
