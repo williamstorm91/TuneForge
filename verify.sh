@@ -73,14 +73,15 @@ if [ "$skip_stage" -eq 0 ]; then
   stage="$(mktemp -d)"
   git add -A -- . >/dev/null || failed=$((failed + 1))
   git checkout-index -a --prefix="$stage/" || failed=$((failed + 1))
-  if ( cd "$stage" && dotnet build --nologo >/dev/null 2>&1 && dotnet test --nologo -v q >/tmp/tf_stage.out 2>&1 ); then
-    line="$(grep -E 'Passed!|Failed!' /tmp/tf_stage.out | head -1)"
+  stage_log="$(mktemp)"
+  if ( cd "$stage" && dotnet build --nologo >/dev/null 2>&1 && dotnet test --nologo -v q >"$stage_log" 2>&1 ); then
+    line="$(grep -E 'Passed!|Failed!' "$stage_log" | head -1)"
     summary+=("$(printf '%-12s %s' staged "$line")"); echo "   $line"
   else
-    tail -20 /tmp/tf_stage.out 2>/dev/null
+    tail -20 "$stage_log" 2>/dev/null
     summary+=("$(printf '%-12s %s' staged 'FAILED')"); failed=$((failed + 1)); echo "   FAILED"
   fi
-  rm -rf "$stage"
+  rm -rf "$stage" "$stage_log"
 fi
 
 echo
