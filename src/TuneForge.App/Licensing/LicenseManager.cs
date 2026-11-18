@@ -22,6 +22,28 @@ public sealed class LicenseManager
     public const int TrialDays = 14;
 
     // Public half of the vendor signing key (licensing-keys/public.pem). The private key never ships.
+    // A deployment that runs its own licensing server can drop its own public.pem into the settings folder and rotate keys
+    // with a release instead of a rebuild; see KeyFile below.
+    public static string KeyFilePath => Path.Combine(AppSettings.Folder, "public.pem");
+
+    /// <summary>The key in use: the vendor's compiled in, unless a public.pem was placed beside the settings.</summary>
+    public static string EffectivePublicKeyPem()
+    {
+        try
+        {
+            if (File.Exists(KeyFilePath))
+            {
+                string fromFile = File.ReadAllText(KeyFilePath).Trim();
+                if (fromFile.Contains("BEGIN PUBLIC KEY", StringComparison.Ordinal)) return fromFile;
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // a broken key file must not stop the app from starting: fall back to the compiled key and let verification fail
+        }
+        return PublicKeyPem;
+    }
+
     private const string PublicKeyPem = """
         -----BEGIN PUBLIC KEY-----
         MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEcCt0W9ClKqJLFw0I3Fk0dMjd/lVU
@@ -63,7 +85,7 @@ public sealed class LicenseManager
     /// <summary>Validates and installs a licence key. Returns null on success or an error message.</summary>
     public string? Activate(string key)
     {
-        var status = LicenseKey.Verify(key, PublicKeyPem, MachineId, DateTimeOffset.UtcNow, out var info);
+        var status = LicenseKey.Verify(key, EffectivePublicKeyPem(), MachineId, DateTimeOffset.UtcNow, out var info);
         if (status != LicenseStatus.Valid)
             return status switch
             {
@@ -91,7 +113,7 @@ public sealed class LicenseManager
         LastError = null;
         if (File.Exists(LicensePath))
         {
-            var status = LicenseKey.Verify(File.ReadAllText(LicensePath), PublicKeyPem, MachineId, DateTimeOffset.UtcNow, out var info);
+            var status = LicenseKey.Verify(File.ReadAllText(LicensePath), EffectivePublicKeyPem(), MachineId, DateTimeOffset.UtcNow, out var info);
             if (status == LicenseStatus.Valid) { License = info; State = LicenseState.Licensed; return; }
             LastError = $"Installed licence not valid: {status}.";
         }

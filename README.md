@@ -219,6 +219,20 @@ dotnet run --project tools/TuneForge.LicenseTool -- issue --key ../licensing-key
   database to unknowns: Export & import › Map database. On the reference data that is 4,266 rules, all 4,266 re-found at
   the pack's address and shape, and none of them fired on a Siemens MS43 image. See [docs/map-database.md](docs/map-database.md).
 
+## Licensing
+
+The desktop app verifies signed licence keys offline (ECDSA P-256, `TF1-…`). Two ways to issue them:
+
+* **Offline**, with the vendor tool: `tools/TuneForge.LicenseTool` (`keygen`, `issue`, `verify`) — see
+  [docs/licensing/offline.md](docs/licensing/offline.md).
+* **A licensing portal** in `licensing/`: plain PHP that runs on Plesk/Ubuntu, with a web installer, an admin portal
+  (licences, seats, revocation, customers, audit) and an activation API the app calls. Deployment:
+  [docs/licensing/deployment.md](docs/licensing/deployment.md); the API is documented with curl in
+  [docs/licensing/api.md](docs/licensing/api.md).
+
+The public key is compiled into the app; placing a `public.pem` next to the settings overrides it, so a deployment that runs
+its own portal can rotate keys with a release instead of a rebuild.
+
 ## Where this stands against WinOLS 5
 
 [docs/winols5-parity.md](docs/winols5-parity.md) checks every feature WinOLS 5.94 documents in its (free) 326-page manual
