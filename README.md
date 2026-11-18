@@ -169,6 +169,14 @@ dotnet run --project tools/TuneForge.LicenseTool -- issue --key ../licensing-key
 - **`tf-inspect`** (the verification CLI in `tools/`) gained `dam`, `layout`, `kp` and `csv`: both check a description against a ROM,
   and `dam` scores big- and little-endian reading by how many values land inside the limits the file states.
 
+- **Vehicle index (Models.txt).** A CSV of `make;model;engine;ecu;partnumbers;notes` turns a part number or an ECU type into
+  a car. Matching is literal — a printed number with spaces, or the ECU type when it names exactly one vehicle — because a
+  wrong vehicle on a customer's file is worse than an empty field.
+- **Send a version as mail.** Export & import › Send this version as mail writes one zip (binary, WinOLS map list, project
+  properties, change report) and opens the mail program with the text that goes with it, plus the folder it is in.
+- **Print the map list.** A print-ready page of every definition — address, shape, cell type, unit, scaling, limits, axes,
+  and a changed column when a version is chosen — opened in the browser for `Ctrl+P` or "save as PDF". The page is a file,
+  so what is printed is testable.
 - **Drop folder (AutoImport).** Miscellaneous › Drop folder: what arrived in a folder since last time, identified, with
   one-double-click to open a read as its project or add it as a version. It checks again every minute while open, and the
   state file lives in the folder so a scheduled `tf-inspect autoimport --commit` and the window agree on what is handled.

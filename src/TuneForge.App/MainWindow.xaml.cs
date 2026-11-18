@@ -996,6 +996,65 @@ public partial class MainWindow : Window
     /// can be filled in once and reused. No ROM, no maps: safe to email and to keep in a customer's folder.
     /// </summary>
     /// <summary>
+    /// Writes the bundle a customer needs into one zip and opens the mail program with the text that goes with it. There is
+    /// no way to attach a file from a link, so the file is written first and its folder is opened beside the mail window.
+    /// </summary>
+    private void SendBundle_Click(object sender, RoutedEventArgs e)
+    {
+        if (_project == null || Current == null) return;
+        var dlg = new SaveFileDialog
+        {
+            Filter = "Zip bundle (*.zip)|*.zip",
+            FileName = SafeName($"{_project.Name}_{Current.Name}") + ".zip",
+        };
+        if (dlg.ShowDialog(this) != true) return;
+        try
+        {
+            var entries = ProjectBundle.Create(_project, Current, dlg.FileName);
+            var (subject, body) = ProjectBundle.MailText(_project, Current, dlg.FileName);
+            string mailto = $"mailto:?subject={Uri.EscapeDataString(subject)}&body={Uri.EscapeDataString(body)}";
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(mailto) { UseShellExecute = true });
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+            {
+                FileName = Path.GetDirectoryName(dlg.FileName) ?? ".",
+                UseShellExecute = true,
+            });
+            StatusText.Text = $"{entries.Count} file(s) in {Path.GetFileName(dlg.FileName)} — attach it to the mail that just opened.";
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            MessageBox.Show(this, "Could not create the bundle:" + Environment.NewLine + ex.Message,
+                "Send as mail", MessageBoxButton.OK, MessageBoxImage.Error);
+        }
+    }
+
+    /// <summary>
+    /// Prints the map list by writing a print-ready page and opening it: the browser's own print dialog is better than a
+    /// hand-rolled WPF one, and the page can be saved as PDF from there.
+    /// </summary>
+    private void PrintMapList_Click(object sender, RoutedEventArgs e)
+    {
+        if (_project == null) return;
+        if (_project.Maps.Count == 0)
+        {
+            MessageBox.Show(this, "This project has no map definitions to print.", "Print", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+        string path = Path.Combine(Path.GetTempPath(), SafeName(_project.Name) + "-maps.html");
+        try
+        {
+            File.WriteAllText(path, MapListPage.Build(_project), System.Text.Encoding.UTF8);
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(path) { UseShellExecute = true });
+            StatusText.Text = $"Print-ready map list opened ({_project.Maps.Count} maps) — use the browser's Print.";
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            MessageBox.Show(this, "Could not open the printable page:" + Environment.NewLine + ex.Message,
+                "Print", MessageBoxButton.OK, MessageBoxImage.Error);
+        }
+    }
+
+    /// <summary>
     /// Writes every version at once, checksums corrected, plus an index the customer can be sent with the files.
     /// </summary>
     private void MassExport_Click(object sender, RoutedEventArgs e)

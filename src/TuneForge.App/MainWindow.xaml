@@ -79,6 +79,8 @@
                     <MenuItem Header="Export all maps as _A2L (ASAM MCD-2 MC)…" Click="ExportA2l_Click" />
                     <Separator />
                     <MenuItem Header="Export all _versions (mass export)…" Click="MassExport_Click" ToolTip="Every version in one run, checksums corrected, with an index" />
+                    <MenuItem Header="Send this version as _mail…" Click="SendBundle_Click" ToolTip="Write one zip with the binary, map list, properties and change report, then open your mail program" />
+                    <MenuItem Header="_Print the map list…" Click="PrintMapList_Click" ToolTip="Open a print-ready page of every map definition (Ctrl+P in the browser)" />
                     <MenuItem Header="Export project _properties…" Click="ExportProperties_Click" />
                     <MenuItem Header="Import project properties…" Click="ImportProperties_Click" />
                     <Separator />
