@@ -1146,6 +1146,72 @@ public partial class MainWindow : Window
         StatusText.Text = $"{differences.Count} property change(s) applied.";
     }
 
+    /// <summary>Writes the definitions as JSON: typed and nested, so a script or another tool can read it.</summary>
+    private void ExportMapListJson_Click(object sender, RoutedEventArgs e)
+    {
+        if (_project == null) return;
+        if (_project.Maps.Count == 0)
+        {
+            MessageBox.Show(this, "This project has no map definitions yet.", "Export", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+        var dlg = new SaveFileDialog
+        {
+            Filter = "Map list JSON (*.json)|*.json",
+            FileName = SafeName(_project.Name) + "-maps.json",
+        };
+        if (dlg.ShowDialog(this) != true) return;
+        try
+        {
+            MapListJson.Save(dlg.FileName, _project.Maps, _project.Name, _project.Info.EcuName, _project.Info.SoftwareNumber);
+            var back = MapListJson.Load(dlg.FileName);
+            StatusText.Text = $"{back.Maps.Count} definition(s) exported to {Path.GetFileName(dlg.FileName)} and read back.";
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or FormatException)
+        {
+            MessageBox.Show(this, "Could not write the file:" + Environment.NewLine + ex.Message,
+                "Export JSON", MessageBoxButton.OK, MessageBoxImage.Error);
+        }
+    }
+
+    /// <summary>
+    /// Renames maps in every project of a folder: the naming convention that changed, applied everywhere. Shows what it would
+    /// do first, and leaves a .bak beside each rewritten project.
+    /// </summary>
+    private void RenameAcrossProjects_Click(object sender, RoutedEventArgs e)
+    {
+        var pick = new OpenFolderDialog { Title = "Folder with .tfp projects" };
+        if (pick.ShowDialog(this) != true) return;
+        string? from = InputWindow.Ask(this, "Rename maps in every project", "Search for (a wildcard keeps what it matches)", "KF");
+        if (string.IsNullOrEmpty(from)) return;
+        string? to = InputWindow.Ask(this, "Rename maps in every project", "Replace with (* is the matched text)", "KF_*");
+        if (to == null) return;
+
+        try
+        {
+            var preview = ProjectBatch.RenameMaps(pick.FolderName, from, to);
+            if (preview.Changed == 0)
+            {
+                MessageBox.Show(this, "No map name matches that pattern.", "Rename", MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+            var lines = preview.Files.Where(f => f.Changes.Count > 0).Take(10)
+                .SelectMany(f => new[] { Path.GetFileName(f.Path) }.Concat(f.Changes.Take(4).Select(c => "    " + c)));
+            if (MessageBox.Show(this,
+                    $"Rename in {preview.Changed} of {preview.Files.Count} project(s)? Each gets a .bak." + Environment.NewLine +
+                    Environment.NewLine + string.Join(Environment.NewLine, lines),
+                    "Rename maps", MessageBoxButton.OKCancel, MessageBoxImage.Question) != MessageBoxResult.OK) return;
+
+            var done = ProjectBatch.RenameMaps(pick.FolderName, from, to, commit: true);
+            StatusText.Text = $"{done.Written} project(s) renamed, backups written beside them.";
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or DirectoryNotFoundException or ArgumentException)
+        {
+            MessageBox.Show(this, "Could not rename:" + Environment.NewLine + ex.Message, "Rename",
+                MessageBoxButton.OK, MessageBoxImage.Error);
+        }
+    }
+
     private void ExportXdf_Click(object sender, RoutedEventArgs e)
     {
         if (_project == null) return;

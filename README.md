@@ -169,6 +169,14 @@ dotnet run --project tools/TuneForge.LicenseTool -- issue --key ../licensing-key
 - **`tf-inspect`** (the verification CLI in `tools/`) gained `dam`, `layout`, `kp` and `csv`: both check a description against a ROM,
   and `dam` scores big- and little-endian reading by how many values land inside the limits the file states.
 
+- **Rename maps across all projects.** A naming convention that changed, applied to every `.tfp` in a folder, with a
+  wildcard that keeps what it matched (`KF*` → `KF_*` turns KFMIOP into KF_MIOP): dry run first, `.bak` beside each file.
+- **Map list as JSON.** Alongside the WinOLS CSV list, definitions export as typed JSON that reads back what it writes — so
+  a set of definitions can live in a repository and be diffed.
+- **MEDC17/EDC17 reporter.** `tf-inspect medc17 <rom>` reads the checksum tables a MEDC17 image declares — block signature,
+  32-byte structures, CRC32/ADD32/ADD16 — and reports which ones verify. It adopts and writes nothing, because there is no
+  MEDC17 read in the reference data to confirm the documentation against; the day there is, this says so instead of
+  guessing. See [docs/medc17.md](docs/medc17.md).
 - **Vehicle index (Models.txt).** A CSV of `make;model;engine;ecu;partnumbers;notes` turns a part number or an ECU type into
   a car. Matching is literal — a printed number with spaces, or the ECU type when it names exactly one vehicle — because a
   wrong vehicle on a customer's file is worse than an empty field.

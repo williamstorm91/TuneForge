@@ -168,3 +168,87 @@ public class ProjectBatchTests
         finally { Directory.Delete(dir, true); }
     }
 }
+
+/// <summary>
+/// Renaming maps across a folder of projects: the naming convention that changed, applied everywhere. A wildcard keeps the
+/// text it matched, so "KF*" to "KF_*" turns KFMIOP into KF_MIOP, and a dry run stays the default.
+/// </summary>
+public class ProjectRenameTests
+{
+    private static string FolderWith(params string[] names)
+    {
+        string dir = Path.Combine(Path.GetTempPath(), "tf_rename_" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        foreach (string name in names)
+        {
+            var project = Project.FromBinary(new byte[0x100], name);
+            project.Maps.Add(new TuneForge.Core.Maps.MapDefinition { Name = "KFMIOP", Address = 0x10 });
+            project.Maps.Add(new TuneForge.Core.Maps.MapDefinition { Name = "CWESWEZ", Address = 0x20 });
+            ProjectFile.Save(project, Path.Combine(dir, name + ProjectFile.Extension));
+        }
+        return dir;
+    }
+
+    [Fact]
+    public void ADryRunReportsTheRenamesAndChangesNothing()
+    {
+        string dir = FolderWith("A", "B");
+        try
+        {
+            var result = ProjectBatch.RenameMaps(dir, "KF", "KF_");
+            Assert.Equal(2, result.Changed);
+            Assert.Equal(0, result.Written);
+            var names = ProjectFile.Load(Path.Combine(dir, "A" + ProjectFile.Extension)).Maps.Select(m => m.Name).ToList();
+            Assert.Equal(["KFMIOP", "CWESWEZ"], names);
+        }
+        finally { Directory.Delete(dir, true); }
+    }
+
+    [Fact]
+    public void ACommitRenamesAndKeepsABackup()
+    {
+        string dir = FolderWith("A");
+        try
+        {
+            var result = ProjectBatch.RenameMaps(dir, "KF", "KF_", commit: true);
+            Assert.Equal(1, result.Written);
+            var project = ProjectFile.Load(Path.Combine(dir, "A" + ProjectFile.Extension));
+            Assert.Equal(["KF_MIOP", "CWESWEZ"], project.Maps.Select(m => m.Name).ToList());
+            // the addresses are untouched: renaming is not a re-definition
+            Assert.Equal(0x10, project.Maps[0].Address);
+            Assert.True(File.Exists(Path.Combine(dir, "A" + ProjectFile.Extension + ".bak")));
+        }
+        finally { Directory.Delete(dir, true); }
+    }
+
+    [Fact]
+    public void AWildcardKeepsTheTextItMatched()
+    {
+        string dir = FolderWith("A");
+        try
+        {
+            ProjectBatch.RenameMaps(dir, "KF*", "KF_*_old", commit: true);
+            var project = ProjectFile.Load(Path.Combine(dir, "A" + ProjectFile.Extension));
+            Assert.Equal("KF_MIOP_old", project.Maps[0].Name);
+            Assert.Equal("CWESWEZ", project.Maps[1].Name);
+        }
+        finally { Directory.Delete(dir, true); }
+    }
+
+    [Fact]
+    public void RenamingIsCaseInsensitiveAndReportsNoChangeWhenNothingMatches()
+    {
+        string dir = FolderWith("A");
+        try
+        {
+            var none = ProjectBatch.RenameMaps(dir, "NOPE", "X");
+            Assert.Equal(0, none.Changed);
+            Assert.All(none.Files, f => Assert.Equal("no change", f.Note));
+
+            ProjectBatch.RenameMaps(dir, "kfm", "KFM", commit: true);
+            var project = ProjectFile.Load(Path.Combine(dir, "A" + ProjectFile.Extension));
+            Assert.Equal("KFMIOP", project.Maps[0].Name);
+        }
+        finally { Directory.Delete(dir, true); }
+    }
+}

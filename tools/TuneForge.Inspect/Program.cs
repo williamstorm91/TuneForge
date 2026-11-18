@@ -51,6 +51,7 @@ switch (command)
     case "autoimport": return AutoImportCommand(path, ValueOf("--db"), ValueOf("--state"), Has("--commit"), limit);
     case "projects": return ProjectsCommand(path, rest, ValueOf("--properties"), Has("--commit"), Has("--no-backup"), ValueOf("--only"), limit);
     case "identify": return IdentifyCommand(path);
+    case "medc17": return Medc17Command(path, limit);
     case "scan": return ScanCommand(path, ValueOf("--db"), ValueOf("--out"), Has("--flat"), Has("--all"));
     default: Usage(); return 2;
 }
@@ -90,6 +91,7 @@ void Usage()
                                          write definitions as an ASAM MCD-2 MC (A2L) file
           xdf <defs> --out file.xdf [--rom rom.bin]
                                          write definitions (.kp/.a2l/.dam/.csv) as a TunerPro XDF
+          medc17 <file> [--limit N]      read the MEDC17/EDC17 checksum tables a file declares, and check them
           identify <file>                what ECU is this? family, part numbers, software strings
           scan <folder> [--db x.mapdb] [--out report.csv] [--flat] [--all]
                                          identify every ECU read in a folder; with --db, say which it already knows;
@@ -689,6 +691,32 @@ int XdfCommand(List<string> rest, string defs, string? outPath)
     return sameAddress == maps.Count ? 0 : 1;
 
     int limitOf() => 5;
+}
+
+int Medc17Command(string path, int limit)
+{
+    BinaryImage image;
+    try { image = new BinaryImage(FirmwareFile.Load(path).Data); }
+    catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException)
+    {
+        Console.Error.WriteLine($"{path}: {ex.Message}");
+        return 1;
+    }
+    var scan = TuneForge.Core.Checksums.Medc17Scanner.Scan(image.Span);
+    Console.WriteLine($"{Path.GetFileName(path)}: {image.Length:N0} bytes");
+    Console.WriteLine($"  {scan.Blocks.Count} block(s), {scan.Structures} checksum structure(s), " +
+                      $"{scan.VerifiedStructures} verified by the algorithms this file declares");
+    foreach (var block in scan.Blocks)
+    {
+        Console.WriteLine($"  block 0x{block.Offset:X} {block.BlockName} (size 0x{block.Size:X}, " +
+                          $"{block.VerifiedCount}/{block.Structures.Count} verified{(block.Verified ? ", consistent" : "")})");
+        foreach (var s in block.Structures.Take(limit))
+            Console.WriteLine($"    0x{s.Offset:X} {s.Range} {s.AlgorithmName,-6} seed 0x{s.Seed:X8} " +
+                              $"expected 0x{s.Expected:X8} calculated 0x{s.Calculated:X8} {(s.Verified ? "OK" : "differs")}");
+    }
+    foreach (var note in scan.Notes) Console.WriteLine($"  ! {note}");
+    Console.WriteLine("  note: this reads what a file declares; it adopts nothing and writes nothing.");
+    return scan.Blocks.Count > 0 ? 0 : 2;
 }
 
 int IdentifyCommand(string path)

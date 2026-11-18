@@ -1,3 +1,5 @@
+using TuneForge.Core.Maps;
+
 namespace TuneForge.Core.Projects;
 
 /// <summary>One project of a batch update.</summary>
@@ -64,6 +66,71 @@ public static class ProjectBatch
             }
         }
         return result;
+    }
+
+    /// <summary>
+    /// Renames maps across a folder of projects: the "search and replace" a workshop needs when a naming convention changes
+    /// ("KF" to "KF_", or a part number in every name). Only the name is touched, and only when it matches; nothing else in
+    /// the file changes. Same safety rules as the property update: a dry run by default, a .bak when it writes.
+    /// </summary>
+    public static BatchUpdateResult RenameMaps(string folder, string from, string to, bool commit = false,
+        Options? options = null)
+    {
+        options ??= new Options();
+        if (from.Length == 0) throw new ArgumentException("A pattern to search for is required.", nameof(from));
+        var result = new BatchUpdateResult([], []);
+
+        foreach (var (path, project) in Load(folder, options, result.Warnings))
+        {
+            var changes = new List<string>();
+            var targets = new List<MapDefinition>();
+            foreach (var map in project.Maps)
+            {
+                string renamed = Replace(map.Name, from, to);
+                if (renamed == map.Name) continue;
+                changes.Add($"{map.Name} → {renamed}");
+                targets.Add(map);
+            }
+            if (changes.Count == 0)
+            {
+                result.Files.Add(new ProjectUpdate(path, project.Name, [], false, "no change"));
+                continue;
+            }
+            if (!commit)
+            {
+                result.Files.Add(new ProjectUpdate(path, project.Name, changes, false, "would be renamed"));
+                continue;
+            }
+            try
+            {
+                if (options.Backup) File.Copy(path, path + ".bak", overwrite: true);
+                int i = 0;
+                foreach (var map in targets) map.Name = changes[i++].Split(" → ")[1];
+                ProjectFile.Save(project, path);
+                result.Files.Add(new ProjectUpdate(path, project.Name, changes, true, "renamed"));
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                result.Warnings.Add($"{Path.GetFileName(path)}: {ex.Message}");
+                result.Files.Add(new ProjectUpdate(path, project.Name, changes, false, "could not be written"));
+            }
+        }
+        return result;
+    }
+
+    /// <summary>Plain case-insensitive replace, or a wildcard pattern: <c>*</c> keeps the matched text in the result.</summary>
+    private static string Replace(string name, string from, string to)
+    {
+        if (!from.Contains('*')) return name.Replace(from, to, StringComparison.OrdinalIgnoreCase);
+        // "KF*" → "KF_*" renames KFMIOP into KF_MIOP: the wildcard captures whatever it matched
+        int star = from.IndexOf('*');
+        string prefix = from[..star], suffix = from[(star + 1)..];
+        if (!name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) ||
+            !name.EndsWith(suffix, StringComparison.OrdinalIgnoreCase)) return name;
+        int take = name.Length - prefix.Length - suffix.Length;
+        if (take < 0) return name;
+        string middle = name.Substring(prefix.Length, take);
+        return to.Replace("*", middle, StringComparison.Ordinal);
     }
 
     /// <summary>Copies the descriptive properties of one project onto every other project in a folder.</summary>

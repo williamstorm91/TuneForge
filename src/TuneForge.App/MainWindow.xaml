@@ -76,6 +76,8 @@
                     <MenuItem Header="Map database: _rules editor…" Click="MapDatabaseEditor_Click" />
                     <MenuItem Header="Export all maps as a WinOLS map list (.csv)…" Click="ExportWinOlsCsv_Click" />
                     <MenuItem Header="Export all maps as TunerPro _XDF…" Click="ExportXdf_Click" />
+                    <MenuItem Header="Export all maps as _JSON…" Click="ExportMapListJson_Click" />
+                    <MenuItem Header="Rename maps across _all projects…" Click="RenameAcrossProjects_Click" ToolTip="Apply a name change to every .tfp in a folder (dry run first, .bak beside each file)" />
                     <MenuItem Header="Export all maps as _A2L (ASAM MCD-2 MC)…" Click="ExportA2l_Click" />
                     <Separator />
                     <MenuItem Header="Export all _versions (mass export)…" Click="MassExport_Click" ToolTip="Every version in one run, checksums corrected, with an index" />
