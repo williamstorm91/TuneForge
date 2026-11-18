@@ -49,10 +49,16 @@ switch (command)
     case "translate": return TranslateCommand(path, rest, ValueOf("--glossary"), ValueOf("--out"), ValueOf("--write-glossary"), limit);
     case "search": return SearchProjectsCommand(path, rest.FirstOrDefault() ?? "", Has("--flat"), limit);
     case "autoimport": return AutoImportCommand(path, ValueOf("--db"), ValueOf("--state"), Has("--commit"), limit);
-    case "projects": return ProjectsCommand(path, rest, ValueOf("--properties"), Has("--commit"), Has("--no-backup"), ValueOf("--only"), limit);
+    case "projects":
+    {
+        if (path.Equals("script", StringComparison.OrdinalIgnoreCase))
+            return ProjectsScriptCommand(rest.FirstOrDefault(), rest.Skip(1).FirstOrDefault(), Has("--commit"), Has("--no-backup"), ValueOf("--only"), limit);
+        return ProjectsCommand(path, rest, ValueOf("--properties"), Has("--commit"), Has("--no-backup"), ValueOf("--only"), limit);
+    }
     case "identify": return IdentifyCommand(path);
     case "medc17": return Medc17Command(path, limit);
     case "sync": return SyncCommand(path, rest.FirstOrDefault(), limit);
+    case "diff": return DiffCommand(path, rest.FirstOrDefault(), ValueOf("--maps"), limit);
     case "scan": return ScanCommand(path, ValueOf("--db"), ValueOf("--out"), Has("--flat"), Has("--all"));
     default: Usage(); return 2;
 }
@@ -78,6 +84,8 @@ void Usage()
                                          apply a database to every read in a folder, writing a map list per file
           projects update <folder> --properties file.json [--commit] [--no-backup] [--only TEXT]
           projects clone <source.tfp> <folder> [--commit] [--no-backup]
+          projects script <folder> <file.tfs> [--commit] [--no-backup] [--only TEXT]
+                                         run a script over every project's latest version
                                          apply project properties to every .tfp in a folder (nothing is written
                                          without --commit, and each rewritten project gets a .bak)
           autoimport <folder> [--db x.mapdb] [--state file.json] [--commit] [--limit N]
@@ -92,6 +100,8 @@ void Usage()
                                          write definitions as an ASAM MCD-2 MC (A2L) file
           xdf <defs> --out file.xdf [--rom rom.bin]
                                          write definitions (.kp/.a2l/.dam/.csv) as a TunerPro XDF
+          diff <a.bin> <b.bin> [--maps <defs>] [--limit N]
+                                         what changed between two files, and which definitions the changes fall in
           sync <rom> <defs> [--limit N]  what a definition file would change against the definitions the rom implies
           medc17 <file> [--limit N]      read the MEDC17/EDC17 checksum tables a file declares, and check them
           identify <file>                what ECU is this? family, part numbers, software strings
@@ -396,6 +406,37 @@ int DamosCommand(string damosPath, string? romPath, bool little, int limit)
     return 0;
 }
 
+int ProjectsScriptCommand(string? folder, string? scriptPath, bool commit, bool noBackup, string? only, int limit)
+{
+    if (folder == null || scriptPath == null) { Usage(); return 2; }
+    string script;
+    try { script = File.ReadAllText(scriptPath); }
+    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+    {
+        Console.Error.WriteLine($"{scriptPath}: {ex.Message}");
+        return 1;
+    }
+    TuneForge.Core.Projects.ProjectScriptResult result;
+    try
+    {
+        result = TuneForge.Core.Projects.ProjectScript.Run(folder, script, commit,
+            new TuneForge.Core.Projects.ProjectBatch.Options { Backup = !noBackup, OnlyMatching = only ?? "" });
+    }
+    catch (DirectoryNotFoundException ex)
+    {
+        Console.Error.WriteLine(ex.Message);
+        return 1;
+    }
+    Console.WriteLine($"{Path.GetFileName(scriptPath)} over {result.Files.Count} project(s): " +
+                      $"{result.Changed} with changes, {result.Written} written" +
+                      (commit ? "" : " (dry run: nothing written, use --commit)"));
+    foreach (var file in result.Files.Take(limit))
+        Console.WriteLine($"  {Trunc(Path.GetFileName(file.Path), 30),-30} {Trunc(file.Note, 28),-28} " +
+                          (file.Errors.Count > 0 ? file.Errors[0] : ""));
+    foreach (var warning in result.Warnings.Take(limit)) Console.WriteLine($"  ! {warning}");
+    return result.Files.All(f => f.Ok) ? 0 : 1;
+}
+
 int ProjectsCommand(string action, List<string> rest, string? propertiesPath, bool commit, bool noBackup, string? only, int limit)
 {
     var options = new TuneForge.Core.Projects.ProjectBatch.Options { Backup = !noBackup, OnlyMatching = only ?? "" };
@@ -693,6 +734,54 @@ int XdfCommand(List<string> rest, string defs, string? outPath)
     return sameAddress == maps.Count ? 0 : 1;
 
     int limitOf() => 5;
+}
+
+int DiffCommand(string firstPath, string? secondPath, string? mapsPath, int limit)
+{
+    if (secondPath == null) { Usage(); return 2; }
+    BinaryImage first, second;
+    try
+    {
+        first = new BinaryImage(FirmwareFile.Load(firstPath).Data);
+        second = new BinaryImage(FirmwareFile.Load(secondPath).Data);
+    }
+    catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException)
+    {
+        Console.Error.WriteLine(ex.Message);
+        return 1;
+    }
+    if (first.Length != second.Length)
+    {
+        Console.WriteLine($"{Path.GetFileName(firstPath)}: {first.Length:N0} bytes, " +
+                          $"{Path.GetFileName(secondPath)}: {second.Length:N0} bytes — comparing the common part.");
+    }
+    List<MapDefinition> maps = [];
+    if (mapsPath != null)
+    {
+        try { maps = TuneForge.Core.Import.MapListSync.Load(mapsPath, first.Length); }
+        catch (Exception ex) when (ex is FormatException or IOException or InvalidDataException)
+        {
+            Console.Error.WriteLine($"{Path.GetFileName(mapsPath)}: {ex.Message}");
+            return 1;
+        }
+    }
+
+    var summary = TuneForge.Core.Compare.BinaryDiff.Compare(first, second, maps);
+    Console.WriteLine($"{Path.GetFileName(firstPath)} -> {Path.GetFileName(secondPath)}: " +
+                      $"{summary.ChangedBytes:N0} byte(s) changed in {summary.Runs.Count} run(s)");
+    if (summary.Identical) { Console.WriteLine("  the files are identical."); return 0; }
+    Console.WriteLine($"  {summary.MappedBytes:N0} byte(s) inside a known map, {summary.UnmappedBytes:N0} outside any");
+    foreach (var run in summary.Runs.Take(limit))
+        Console.WriteLine($"  0x{run.Start:X6}-0x{run.End - 1:X6}  {run.Length,6} bytes  " +
+                          (run.Maps.Count > 0 ? Trunc(string.Join(", ", run.Maps.Take(4)), 60) : "(no map)"));
+    if (summary.Runs.Count > limit) Console.WriteLine($"  … and {summary.Runs.Count - limit} more run(s)");
+    if (summary.Maps.Count > 0)
+    {
+        Console.WriteLine("  maps changed:");
+        foreach (var change in summary.Maps.OrderByDescending(c => c.ChangedCells).Take(limit))
+            Console.WriteLine($"    {Trunc(change.Map.Name, 26),-26} {change.ChangedCells,5} cell(s)  max Δ {change.MaxAbsDelta:0.###}");
+    }
+    return 0;
 }
 
 int SyncCommand(string romPath, string? defsPath, int limit)

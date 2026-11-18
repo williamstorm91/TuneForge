@@ -171,6 +171,11 @@ dotnet run --project tools/TuneForge.LicenseTool -- issue --key ../licensing-key
 
 - **Rename maps across all projects.** A naming convention that changed, applied to every `.tfp` in a folder, with a
   wildcard that keeps what it matched (`KF*` → `KF_*` turns KFMIOP into KF_MIOP): dry run first, `.bak` beside each file.
+- **Compare two files from the command line.** `tf-inspect diff <a.bin> <b.bin> [--maps defs]` reports each run of changed
+  bytes and the maps it falls inside, plus the maps whose contents moved and by how much — 24,548 bytes over 190 runs
+  between the reference ROM and a stage-1 copy, 24,499 of them inside known maps and the rest in checksum fields.
+- **A script over every project in a folder.** `tf-inspect projects script <folder> <file.tfs>` runs the same script
+  language on each project's latest version with its own maps and checksums; dry run by default, `.bak` per file.
 - **Saved selections.** Selection › Save this selection keeps the selected cells under a name, with the project, and
   Load a saved selection restores it on the map it was made on.
 - **Update the map list from a corrected definition file.** Export & import › Update map list from a definition file

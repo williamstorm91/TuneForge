@@ -134,6 +134,17 @@ select the folder, then filter to the maps you mean.
 * Nothing is written during `--dry-run`; the counts it reports are computed from the real values.
 * A script only sees the maps you give it: with `--maps` it is the definition file, in the app it is the project.
 
+## A script over every project in a folder
+
+```
+tf-inspect projects script <folder> <file.tfs> [--commit] [--no-backup] [--only TEXT]
+```
+
+The same script language, applied to each project's **latest version** with that project's own maps and checksums - a
+script names maps, and names only mean something inside the project they came from. Nothing is written without
+`--commit`, each rewritten project gets a `.bak`, and the report says per project whether the script ran, what it changed,
+or why it failed (a `select` that matches nothing and then edits is an error, per project).
+
 ## What it is not
 
 No loops, no variables, no conditions. If a job needs those, it needs a program: the engine is a library

@@ -11,6 +11,18 @@ public readonly record struct DiffRange(int Start, int End)
 
 public sealed record MapChange(MapDefinition Map, int ChangedCells, double MaxAbsDelta);
 
+/// <summary>One changed range of a two-file comparison, with the maps it falls inside.</summary>
+public sealed record DiffRun(int Start, int End, List<string> Maps)
+{
+    public int Length => End - Start;
+}
+
+/// <summary>What comparing two images produced.</summary>
+public sealed record DiffSummary(List<DiffRun> Runs, List<MapChange> Maps, int ChangedBytes, int MappedBytes, int UnmappedBytes)
+{
+    public bool Identical => ChangedBytes == 0;
+}
+
 public static class BinaryDiff
 {
     /// <summary>
@@ -37,6 +49,29 @@ public static class BinaryDiff
         if (a.Length != b.Length)
             result.Add(new DiffRange(n, Math.Max(a.Length, b.Length)));
         return result;
+    }
+
+    /// <summary>
+    /// Compares two images and says, for each run of changed bytes, which definitions it falls inside. That is the question
+    /// "what did this file change" answered at both levels at once: the bytes that moved and the maps they belong to.
+    /// </summary>
+    public static DiffSummary Compare(BinaryImage a, BinaryImage b, IEnumerable<MapDefinition> maps, int mergeGap = 8)
+    {
+        var runs = Ranges(a.Span, b.Span, mergeGap);
+        var list = maps.ToList();
+        int changed = 0, mapped = 0;
+        var described = new List<DiffRun>(runs.Count);
+        foreach (var run in runs)
+        {
+            changed += run.Length;
+            var inside = list.Where(m => m.Overlaps(run.Start, run.End))
+                .Select(m => m.Name)
+                .Distinct()
+                .ToList();
+            mapped += inside.Count > 0 ? run.Length : 0;
+            described.Add(new DiffRun(run.Start, run.End, inside));
+        }
+        return new DiffSummary(described, ChangedMaps(a, b, list), changed, mapped, changed - mapped);
     }
 
     public static int CountDifferentBytes(ReadOnlySpan<byte> a, ReadOnlySpan<byte> b) =>

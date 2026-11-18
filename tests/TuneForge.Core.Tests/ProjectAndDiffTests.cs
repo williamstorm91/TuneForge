@@ -130,3 +130,78 @@ public class SavedSelectionTests
         Assert.Equal("4x4 at (2,1)", selection.Describe());
     }
 }
+
+/// <summary>
+/// Comparing two images with definitions at hand: which bytes changed, and which maps they fall in. This is what
+/// `tf-inspect diff` prints, and what a review of a customer's file starts from.
+/// </summary>
+public class DiffSummaryTests
+{
+    private static (BinaryImage A, BinaryImage B, MapDefinition[] Maps) Build()
+    {
+        var a = new byte[0x400];
+        var b = new byte[0x400];
+        for (int i = 0; i < a.Length; i++) { a[i] = (byte)(i * 3 + 1); b[i] = a[i]; }
+        var maps = new[]
+        {
+            new MapDefinition { Name = "KF1", Address = 0x100, Columns = 8, Rows = 1, CellType = CellType.UInt8 },
+            new MapDefinition { Name = "KF2", Address = 0x200, Columns = 8, Rows = 1, CellType = CellType.UInt8 },
+        };
+        // inside KF1, inside KF2, and between them
+        b[0x104] = 0xEE;
+        b[0x205] = 0xEF;
+        b[0x300] = 0xAA;
+        return (new BinaryImage(a), new BinaryImage(b), maps);
+    }
+
+    [Fact]
+    public void IdenticalFilesSaySo()
+    {
+        var (a, _, maps) = Build();
+        var summary = BinaryDiff.Compare(a, a.Clone(), maps);
+        Assert.True(summary.Identical);
+        Assert.Empty(summary.Runs);
+        Assert.Equal(0, summary.ChangedBytes);
+    }
+
+    [Fact]
+    public void EachRunNamesTheMapsItFallsInside()
+    {
+        var (a, b, maps) = Build();
+        var summary = BinaryDiff.Compare(a, b, maps);
+
+        Assert.Equal(3, summary.ChangedBytes);
+        Assert.Equal(3, summary.Runs.Count);
+        Assert.Contains(summary.Runs, r => r.Maps.Contains("KF1"));
+        Assert.Contains(summary.Runs, r => r.Maps.Contains("KF2"));
+        Assert.Contains(summary.Runs, r => r.Maps.Count == 0);          // the change at 0x300 belongs to nothing
+        Assert.Equal(2, summary.MappedBytes);
+        Assert.Equal(1, summary.UnmappedBytes);
+        Assert.Equal(2, summary.Maps.Count);
+        Assert.Contains(summary.Maps, m => m.Map.Name == "KF1" && m.ChangedCells == 1);
+    }
+
+    [Fact]
+    public void NearbyChangesAreMergedIntoOneRun()
+    {
+        var (a, b, maps) = Build();
+        b[0x100] = 0x11;
+        b[0x103] = 0x12;          // three bytes apart: one run with the default gap of 8
+        var summary = BinaryDiff.Compare(a, b, maps);
+        Assert.Contains(summary.Runs, r => r.Start == 0x100 && r.Length >= 4);
+    }
+
+    [Fact]
+    public void AMapOverlappingTwoRunsIsListedOnce()
+    {
+        var a = new byte[0x100];
+        var b = new byte[0x100];
+        b[0x10] = 1;
+        b[0x30] = 2;
+        var maps = new[] { new MapDefinition { Name = "WIDE", Address = 0x00, Columns = 0x40, Rows = 1, CellType = CellType.UInt8 } };
+        var summary = BinaryDiff.Compare(new BinaryImage(a), new BinaryImage(b), maps, mergeGap: 0);
+        Assert.Equal(2, summary.Runs.Count);
+        Assert.All(summary.Runs, r => Assert.Equal(["WIDE"], r.Maps));
+        Assert.Single(summary.Maps);
+    }
+}
