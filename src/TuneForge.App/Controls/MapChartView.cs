@@ -5,6 +5,13 @@ using TuneForge.Core.Maps;
 
 namespace TuneForge.App.Controls;
 
+public enum ChartDiff
+{
+    Values,
+    Absolute,
+    Percent,
+}
+
 public enum SurfaceStyle
 {
     Surface,
@@ -55,8 +62,10 @@ public sealed class MapChartView : FrameworkElement
     /// <summary>Shade each quad by its slope, so a ridge reads as a ridge.</summary>
     public bool Shade { get; set; } = true;
 
-    /// <summary>Plot the change against the comparison instead of the values.</summary>
-    public bool Difference { get; set; }
+    /// <summary>Plot the change against the comparison instead of the values - in absolute units or in percent, as the table shows it.</summary>
+    public ChartDiff Diff { get; set; }
+
+    private bool Difference => Diff != ChartDiff.Values;
 
     public CellRect? Highlight { get; set; }
 
@@ -145,7 +154,12 @@ public sealed class MapChartView : FrameworkElement
     private static Color Mix(Color a, Color b, double f) => Color.FromRgb(
         (byte)Math.Round(a.R + (b.R - a.R) * f), (byte)Math.Round(a.G + (b.G - a.G) * f), (byte)Math.Round(a.B + (b.B - a.B) * f));
 
-    private double Value(double[,] v, double[,]? o, int r, int c) => Difference && o != null ? v[r, c] - o[r, c] : v[r, c];
+    private double Value(double[,] v, double[,]? o, int r, int c)
+    {
+        if (o == null || Diff == ChartDiff.Values) return v[r, c];
+        double change = v[r, c] - o[r, c];
+        return Diff == ChartDiff.Absolute ? change : o[r, c] == 0 ? 0 : change / Math.Abs(o[r, c]) * 100;
+    }
 
     // ---------------------------------------------------------------- 2-D: one line per row
 
@@ -209,8 +223,12 @@ public sealed class MapChartView : FrameworkElement
             labels.Draw(dc, Text.Format(Text.Number(ys[r]), Text.Mono, 10, new SolidColorBrush(color), dpi), new Point(plot.Right + 6, end.Y - 6));
         }
 
-        string caption = Difference ? "difference to the comparison, one line per row"
-            : $"one line per row, Y axis on the right{(o != null ? ", dashed = comparison" : "")}";
+        string caption = Diff switch
+        {
+            ChartDiff.Absolute => "difference to the comparison, one line per row",
+            ChartDiff.Percent => "difference in percent, one line per row",
+            _ => $"one line per row, Y axis on the right{(o != null ? ", dashed = comparison" : "")}",
+        };
         dc.DrawText(Text.Format(caption, Text.Ui, 11, Theme.InkMuted, dpi), new Point(plot.Left, 4));
         DrawCursor(dc, plot, xs, ys, v, o, (x, y) => P(x, y), dpi);
     }
@@ -258,7 +276,7 @@ public sealed class MapChartView : FrameworkElement
 
         string xlabel = (horizontal ? _acc.Map.XAxis : _acc.Map.YAxis) is { } ax && ax.Name.Length > 0 ? ax.Name : "axis";
         string unit = horizontal ? _acc.Map.XAxis.Unit : _acc.Map.YAxis.Unit;
-        dc.DrawText(Text.Format($"{xlabel}{(unit.Length > 0 ? $" ({unit})" : "")}{(Difference ? " — change against the comparison" : "")}",
+        dc.DrawText(Text.Format($"{xlabel}{(unit.Length > 0 ? $" ({unit})" : "")}{(Diff == ChartDiff.Absolute ? " — change against the comparison" : Diff == ChartDiff.Percent ? " — change in percent" : "")}",
             Text.Ui, 11, Theme.InkMuted, dpi), new Point(plot.Left, 4));
         DrawCursor(dc, plot, xs, ys, null, null, (x, y) => P(x, y), dpi, curve: ys);
     }
@@ -418,7 +436,8 @@ public sealed class MapChartView : FrameworkElement
         }
 
         string unit = _acc!.Map.Unit;
-        dc.DrawText(Text.Format($"{(Difference ? "change " : "")}{Text.Number(zMin)} … {Text.Number(zMax)} {unit}", Text.Ui, 12, Theme.Ink, dpi), new Point(10, 8));
+        string scaleLabel = Diff == ChartDiff.Absolute ? "change" : Diff == ChartDiff.Percent ? "change %" : unit;
+        dc.DrawText(Text.Format($"{Text.Number(zMin)} … {Text.Number(zMax)} {scaleLabel}".Trim(), Text.Ui, 12, Theme.Ink, dpi), new Point(10, 8));
         dc.DrawText(Text.Format("drag: rotate · wheel: zoom · double-click: reset", Text.Ui, 11, Theme.InkMuted, dpi), new Point(10, ActualHeight - 18));
         if (ShowLegend) DrawLegend(dc, zMin, zMax, dpi);
     }

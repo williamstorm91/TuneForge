@@ -154,6 +154,11 @@ public sealed class MapDocument : DockPanel
     private void SyncChart()
     {
         Chart.Highlight = Table.SelectionRect;
-        Chart.Difference = Table.Display is TableDisplay.DifferenceAbsolute or TableDisplay.DifferencePercent;
+        Chart.Diff = Table.Display switch
+        {
+            TableDisplay.DifferenceAbsolute => ChartDiff.Absolute,
+            TableDisplay.DifferencePercent => ChartDiff.Percent,
+            _ => ChartDiff.Values,
+        };
     }
 }

@@ -7,7 +7,8 @@ Two halves of the same job: seeing a table, and knowing what its edges mean.
 Each map opens with a strip at the bottom: **Text**, **2D**, **3D**, **Text + 2D**, **Text + 3D**. The same view can also
 be picked from *View › Map view* (F6–F10). The **Show** box in the header decides whether the table, the chart and the
 difference are drawn from the values, the difference to the comparison version, the difference in percent, or the
-comparison's values; the chart follows it, so "difference" in the table is a difference surface in the chart.
+comparison's values; the chart follows it — including the percent view, which plots `(new − old) / |old| × 100` and
+carries the `%` in its legend.
 
 ### 2D
 
