@@ -18,7 +18,11 @@ string path = args[1];
 
 // Options are `--name value` or a bare `--name`; a positional argument must never be an option's value, or
 // `a2l file.a2l --limit 0` would look for a ROM called "0".
-var valueOptions = new[] { "--limit", "--a2l", "--kp", "--rom", "--write", "--write-rom" };
+var valueOptions = new[]
+{
+    "--limit", "--a2l", "--kp", "--rom", "--write", "--write-rom",
+    "--map", "--row", "--column", "--out", "--write-defs",
+};
 var positionals = new List<string>();
 var flags = new HashSet<string>();
 for (int i = 2; i < args.Length; i++)
@@ -46,6 +50,9 @@ switch (command)
     case "xdf": return XdfCommand(rest, path, ValueOf("--out"));
     case "a2lexport": return A2lExportCommand(path, ValueOf("--out"), ValueOf("--rom"));
     case "structure": return StructureCommand(path, ValueOf("--insert"), ValueOf("--delete"), ValueOf("--fill"), ValueOf("--out"));
+    case "trim":
+        return TrimCommand(path, rest.FirstOrDefault(), ValueOf("--map"), ValueOf("--row"), ValueOf("--column"),
+            ValueOf("--out"), ValueOf("--write-defs"));
     case "translate": return TranslateCommand(path, rest, ValueOf("--glossary"), ValueOf("--out"), ValueOf("--write-glossary"), limit);
     case "search": return SearchProjectsCommand(path, rest.FirstOrDefault() ?? "", Has("--flat"), limit);
     case "autoimport": return AutoImportCommand(path, ValueOf("--db"), ValueOf("--state"), Has("--commit"), limit);
@@ -96,6 +103,9 @@ void Usage()
                                          translate map texts; without --glossary the built-in German one is used
           structure <rom> (--insert 0xOFF:0xLEN | --delete 0xOFF:0xLEN) [--fill 0xFF] --out new.bin
                                          insert or remove bytes, shifting every address after them
+          trim <rom> <defs> --map NAME (--row N | --column N) --out new.bin [--write-defs out.csv]
+                                         take one row or column out of a map: the cells go, the file gets smaller,
+                                         the map shrinks and every definition that followed it moves
           a2lexport <defs> --out file.a2l [--rom rom.bin]
                                          write definitions as an ASAM MCD-2 MC (A2L) file
           xdf <defs> --out file.xdf [--rom rom.bin]
@@ -655,6 +665,122 @@ int StructureCommand(string romPath, string? insertSpec, string? deleteSpec, str
     Console.WriteLine($"{Path.GetFileName(romPath)}: {image.Length:N0} -> {data.Length:N0} bytes " +
                       $"({(signedLength > 0 ? "insert" : "delete")} {Math.Abs(signedLength)} at 0x{at:X}); written to {outPath}");
     Console.WriteLine("  Addresses after the change move by the same amount; definitions are shifted when a map file is applied.");
+    return 0;
+}
+
+int TrimCommand(string romPath, string? defsPath, string? mapName, string? rowSpec, string? columnSpec,
+    string? outPath, string? writeDefsPath)
+{
+    if (defsPath == null || mapName == null || outPath == null || (rowSpec == null) == (columnSpec == null))
+    {
+        Usage();
+        return 2;
+    }
+
+    BinaryImage image;
+    try { image = new BinaryImage(FirmwareFile.Load(romPath).Data); }
+    catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException)
+    {
+        Console.Error.WriteLine($"{romPath}: {ex.Message}");
+        return 1;
+    }
+
+    List<MapDefinition> maps;
+    try { maps = LoadDefinitions(defsPath, image); }
+    catch (Exception ex) when (ex is FormatException or IOException or InvalidDataException)
+    {
+        Console.Error.WriteLine($"{Path.GetFileName(defsPath)}: {ex.Message}");
+        return 1;
+    }
+
+    var map = maps.FirstOrDefault(m => m.Name == mapName)
+              ?? maps.FirstOrDefault(m => string.Equals(m.Name, mapName, StringComparison.OrdinalIgnoreCase));
+    if (map == null)
+    {
+        Console.Error.WriteLine($"{Path.GetFileName(defsPath)}: no map called '{mapName}' ({maps.Count} definition(s))");
+        return 1;
+    }
+
+    var axis = rowSpec != null ? TrimAxis.Row : TrimAxis.Column;
+    if (!int.TryParse(rowSpec ?? columnSpec, out int index))
+    {
+        Console.Error.WriteLine($"{(rowSpec ?? columnSpec)}: expected a row or column number");
+        return 1;
+    }
+
+    TrimPlan plan;
+    byte[] data;
+    try
+    {
+        plan = MapTrim.Plan(map, axis, index, maps);
+        data = plan.Apply(image.Span);
+    }
+    catch (ArgumentOutOfRangeException ex)
+    {
+        Console.Error.WriteLine(ex.Message.Split(" (Parameter '")[0]);   // the index is ours, not the reader's business
+        return 1;
+    }
+    catch (InvalidOperationException ex)
+    {
+        Console.Error.WriteLine(ex.Message);
+        return 1;
+    }
+
+    var dropped = new List<MapDefinition>();
+    var broken = new List<MapDefinition>();
+    int moved = 0, unchanged = 0;
+    foreach (var other in maps)
+    {
+        if (ReferenceEquals(other, map)) continue;
+        var shift = plan.Shift(other);
+        switch (shift.Outcome)
+        {
+            case ShiftOutcome.Removed: dropped.Add(other); continue;
+            case ShiftOutcome.Broken: broken.Add(other); break;
+            case ShiftOutcome.Moved: break;
+            default: unchanged++; continue;
+        }
+        other.Address = shift.Address;
+        moved++;
+    }
+    plan.ApplyTo(map);
+    foreach (var gone in dropped) maps.Remove(gone);
+
+    try { FirmwareFile.Save(outPath, data, 0, FirmwareFormat.Raw); }
+    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+    {
+        Console.Error.WriteLine($"{outPath}: {ex.Message}");
+        return 1;
+    }
+
+    string what = axis == TrimAxis.Row ? $"row {index}" : $"column {index}";
+    Console.WriteLine($"{Path.GetFileName(romPath)}: removed {what} of '{map.Name}' " +
+                      $"({plan.Runs.Count} run(s), {plan.RemovedBytes} byte(s)); " +
+                      $"{image.Length:N0} -> {data.Length:N0} bytes, written to {outPath}");
+    Console.WriteLine($"  '{map.Name}' is now {map.Rows}x{map.Columns} at 0x{map.Address:X}; {moved} definition(s) moved, " +
+                      $"{unchanged} unchanged, {dropped.Count} dropped, {broken.Count} cut through" +
+                      plan.AxisEffect switch
+                      {
+                          AxisTrim.ImageCell => "; its axis lost that value too",
+                          AxisTrim.FixedValue => "; the value went from its fixed axis too",
+                          AxisTrim.SharedImageCell => "; its axis is shared with other maps, so its value stays",
+                          _ => "",
+                      });
+    foreach (var cut in broken) Console.WriteLine($"  check: '{cut.Name}' at 0x{cut.Address:X} lost bytes");
+    if (writeDefsPath != null)
+    {
+        try
+        {
+            TuneForge.Core.Import.WinOlsCsv.Save(writeDefsPath, maps);
+            Console.WriteLine($"  definitions written to {writeDefsPath}");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Console.Error.WriteLine($"  {writeDefsPath}: {ex.Message}");
+            return 1;
+        }
+    }
+    Console.WriteLine("  Checksums cover the bytes that moved: correct them before the file is used.");
     return 0;
 }
 
