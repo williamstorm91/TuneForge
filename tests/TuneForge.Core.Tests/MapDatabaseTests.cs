@@ -280,4 +280,61 @@ public class RealMapDatabaseTests
         var result = db.Apply(other);
         Assert.Empty(result.Matches);
     }
+
+    [Fact]
+    public void ARuleAddedFromOneMapFindsThatMapInTheNextFile()
+    {
+        var image = new BinaryImage(TestData.Dump());
+        var map = TestData.TestMap();
+
+        var db = new MapDatabase { Name = "grown one rule at a time" };
+        var rule = db.AddRule(map, image);
+
+        Assert.NotNull(rule);
+        Assert.Single(db.Rules);
+        Assert.Equal("TestMap16x16", rule!.MapName);
+        Assert.Equal(16, rule.Columns);
+        Assert.Equal(16, rule.Rows);
+        Assert.NotNull(rule.AddressDelta);                       // positioned from an anchor
+        Assert.NotNull(rule.MinRaw);                             // and bounded by what the map holds
+        Assert.Single(db.Anchors);                               // the anchor was learned with it
+
+        // the same read, moved by 4 KB (the anchor moves with it): the rule should land on the table again
+        var data = TestData.Dump();
+        var moved = new byte[data.Length + 0x1000];
+        Array.Fill(moved, (byte)0xFF);
+        data.CopyTo(moved, 0x1000);
+        var applied = db.Apply(new BinaryImage(moved));
+        var match = Assert.Single(applied.Matches);
+        Assert.Equal(0x10000 + 0x1000, match.Map.Address);
+    }
+
+    [Fact]
+    public void ReAddingAMapReplacesItsRuleInsteadOfListingItTwice()
+    {
+        var image = new BinaryImage(TestData.Dump());
+        var db = new MapDatabase();
+        db.AddRule(TestData.TestMap(), image);
+
+        int first = db.Rules[0].AddressDelta ?? 0;
+        var moved = TestData.TestMap();
+        moved.Address += 0x10;
+        var again = db.AddRule(moved, image);
+
+        var rule = Assert.Single(db.Rules);
+        Assert.Equal(first + 0x10, rule.AddressDelta);
+        Assert.Equal(rule.MapName, again!.MapName);
+    }
+
+    [Fact]
+    public void AMapOutsideTheImageAddsNothing()
+    {
+        var image = new BinaryImage(TestData.Dump());
+        var db = new MapDatabase();
+        var map = TestData.TestMap();
+        map.Address = image.Length - 4;                          // runs past the end
+
+        Assert.Null(db.AddRule(map, image));
+        Assert.Empty(db.Rules);
+    }
 }

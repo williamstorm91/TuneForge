@@ -167,37 +167,89 @@ public sealed class MapDatabase
             ? LastIndexOf(rom, Encoding.Latin1.GetBytes(anchorText)) + Encoding.Latin1.GetByteCount(anchorText)
             : 0;
 
+        var anchor = db.Anchors.FirstOrDefault();
         foreach (var map in maps)
-        {
-            if (map.Address < 0 || map.EndAddress > image.Length || map.Columns <= 0 || map.Rows <= 0) continue;
-            var rule = new MapRule
-            {
-                MapName = map.Name,
-                Folder = map.Folder,
-                Description = map.Description,
-                Unit = map.Unit,
-                CellType = map.CellType,
-                Endianness = map.Endianness,
-                Columns = map.Columns,
-                Rows = map.Rows,
-                Factor = map.Scaling.IsLinear ? map.Scaling.Factor : 1,
-                Offset = map.Scaling.IsLinear ? map.Scaling.Offset : 0,
-                AddressDelta = positioned ? map.Address - anchorEnd2 : null,
-                Anchors = [.. db.Anchors.Select(a => a.Clone())],
-            };
-            if (!map.Scaling.IsLinear) rule.Description = (rule.Description + " (scaling not linear: imported from the description file)").Trim();
+            if (map.Address >= 0 && map.EndAddress <= image.Length && map.Columns > 0 && map.Rows > 0)
+                db.Rules.Add(db.RuleFrom(map, image, anchor, anchorEnd2, boundMargin));
 
-            // Bounds are learned with a margin, so an edited map still matches but unrelated data usually does not.
-            var (min, max) = RawRange(image, map);
-            if (max > min)
-            {
-                double margin = Math.Max(1, (max - min) * boundMargin);
-                rule.MinRaw = (int)Math.Floor(min - margin);
-                rule.MaxRaw = (int)Math.Ceiling(max + margin);
-            }
-            db.Rules.Add(rule);
-        }
         return db;
+    }
+
+    /// <summary>
+    /// One rule for one map: "create a rule from this selection". The map can come from anywhere - a description file, the
+    /// map finder, or cells the tuner drew in the hex dump and turned into a map - because a rule only records a shape, a
+    /// value range and a distance from an anchor, all of which are already known.
+    ///
+    /// The rule is positioned against the database's own anchors when they occur in this image, and against a freshly
+    /// found anchor otherwise, so a database can be grown from one file and then identify the next. Returns null when the
+    /// map does not fit inside the image.
+    /// </summary>
+    public MapRule? AddRule(MapDefinition map, BinaryImage image, string anchorText = "", double boundMargin = 0.1)
+    {
+        if (map.Address < 0 || map.EndAddress > image.Length || map.Columns <= 0 || map.Rows <= 0) return null;
+
+        byte[] rom = image.ToArray();
+        var anchor = AnchorForLearning(rom, anchorText);
+        int anchorEnd = AnchorEnd(rom, anchor);
+
+        var rule = RuleFrom(map, image, anchor, anchorEnd, boundMargin);
+        // one rule per map name: re-learning a map replaces what was there, rather than listing it twice with two different
+        // positions and leaving the user to work out which one fires
+        Rules.RemoveAll(r => string.Equals(r.MapName, rule.MapName, StringComparison.OrdinalIgnoreCase)
+                             && string.Equals(r.Folder, rule.Folder, StringComparison.OrdinalIgnoreCase));
+        Rules.Add(rule);
+        if (anchor != null && Anchors.All(a => !string.Equals(a.Text, anchor.Text, StringComparison.Ordinal)))
+            Anchors.Add(anchor.Clone());
+        return rule;
+    }
+
+    /// <summary>The anchor a learn run should use: the one asked for, else the database's first, else the best in the image.</summary>
+    private RuleAnchor? AnchorForLearning(byte[] rom, string anchorText)
+    {
+        if (anchorText.Length > 0) return new RuleAnchor { Text = anchorText, Relation = AnchorRelation.Anywhere };
+        var known = Anchors.FirstOrDefault(a => LastIndexOf(rom, Encoding.Latin1.GetBytes(a.Text)) >= 0);
+        if (known != null) return known.Clone();
+        string? found = BestAnchor(rom);
+        return found == null ? null : new RuleAnchor { Text = found, Relation = AnchorRelation.Anywhere };
+    }
+
+    /// <summary>End offset of an anchor's last occurrence in the image, or 0 when it does not occur.</summary>
+    private static int AnchorEnd(byte[] rom, RuleAnchor? anchor)
+    {
+        if (anchor == null || anchor.Text.Length == 0) return 0;
+        int at = LastIndexOf(rom, Encoding.Latin1.GetBytes(anchor.Text));
+        return at < 0 ? 0 : at + Encoding.Latin1.GetByteCount(anchor.Text);
+    }
+
+    /// <summary>A rule for one map, with its position relative to <paramref name="anchorEnd"/> (0 = match by shape).</summary>
+    private MapRule RuleFrom(MapDefinition map, BinaryImage image, RuleAnchor? anchor, int anchorEnd, double boundMargin)
+    {
+        var rule = new MapRule
+        {
+            MapName = map.Name,
+            Folder = map.Folder,
+            Description = map.Description,
+            Unit = map.Unit,
+            CellType = map.CellType,
+            Endianness = map.Endianness,
+            Columns = map.Columns,
+            Rows = map.Rows,
+            Factor = map.Scaling.IsLinear ? map.Scaling.Factor : 1,
+            Offset = map.Scaling.IsLinear ? map.Scaling.Offset : 0,
+            AddressDelta = anchorEnd > 0 ? map.Address - anchorEnd : null,
+            Anchors = anchor == null ? [] : [anchor.Clone()],
+        };
+        if (!map.Scaling.IsLinear)
+            rule.Description = (rule.Description + " (scaling not linear: imported from the description file)").Trim();
+
+        var (min, max) = RawRange(image, map);
+        if (max > min)
+        {
+            double margin = Math.Max(1, (max - min) * boundMargin);
+            rule.MinRaw = (int)Math.Floor(min - margin);
+            rule.MaxRaw = (int)Math.Ceiling(max + margin);
+        }
+        return rule;
     }
 
     /// <summary>
