@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
@@ -61,6 +62,7 @@ public sealed class ChecksumWindow : Window
         bar.Children.Add(new Separator { Width = 1, Margin = new Thickness(4, 0, 12, 0) });
         B("Auto-detect…", (_, _) => Detect()).ToolTip = "Find checksums in the unmodified original (only verified matches are offered)";
         B("Read from ROM…", (_, _) => ReadFromRom()).ToolTip = "Build the layout from the checksum tables inside a Bosch ME7 ROM";
+        B("MED17/EDC17…", (_, _) => Medc17()).ToolTip = "Read and correct the checksum tables of a modern Bosch MED17/EDC17 file";
         B("Import layout…", (_, _) => ImportLayout()).ToolTip = "Load a TuneForge layout (.tfchk) or an ME7Sum .ini for this ECU";
         B("Save layout…", (_, _) => SaveLayout()).ToolTip = "Write these blocks as a reusable .tfchk layout";
         B("Apply preset…", (_, _) => ApplyPreset());
@@ -301,6 +303,59 @@ public sealed class ChecksumWindow : Window
         _blocks.Remove(row.Block);
         Changed = true;
         Reload();
+    }
+
+    /// <summary>
+    /// MED17/EDC17 checksums, which do not fit the block list above: their stored field is an adjust word inside the
+    /// covered range and their CRC target is a constant the block declares, so they are read, checked and corrected by
+    /// the MEDC17 scanner and fixer instead of by a <see cref="ChecksumBlock"/>.
+    /// </summary>
+    private void Medc17()
+    {
+        var scan = Medc17Scanner.Scan(_image.Span);
+        if (scan.Blocks.Count == 0)
+        {
+            MessageBox.Show(this,
+                "No MED17/EDC17 block tables in this version." + Environment.NewLine + Environment.NewLine +
+                "These are recognised by the FADECAFE/CAFEAFFE pair that every MEDC17 block carries. ME7, EDC16 and " +
+                "MED9 files do not have it and use their own layouts.",
+                "MED17 / EDC17", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+
+        var report = new System.Text.StringBuilder();
+        foreach (var block in scan.Blocks)
+        {
+            report.AppendLine(block.Unprogrammed
+                ? $"0x{block.Offset:X6}  {block.BlockName,-26} reserved / unprogrammed ({block.Structures.Count} structure(s))"
+                : $"0x{block.Offset:X6}  {block.BlockName,-26} {block.VerifiedCount}/{block.Structures.Count} verified");
+            if (!block.Unprogrammed)
+                foreach (var s in block.Structures.Where(s => !s.Verified))
+                    report.AppendLine($"          ! {s.Range} {s.AlgorithmName} stored 0x{s.Expected:X8} calculated 0x{s.Calculated:X8}");
+        }
+
+        int stale = scan.CheckableCount - scan.VerifiedCount;
+        if (stale == 0)
+        {
+            MessageBox.Show(this, "Every MED17/EDC17 checksum in this version holds." + Environment.NewLine + Environment.NewLine + report,
+                "MED17 / EDC17", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+
+        if (MessageBox.Show(this,
+                $"{stale} of {scan.CheckableCount} MED17/EDC17 checksum(s) do not hold." + Environment.NewLine + Environment.NewLine +
+                report + Environment.NewLine +
+                "Correct them? Additive checksums are corrected first, then each block's CRC32 adjust word is solved." + Environment.NewLine +
+                "The 128-byte signature some blocks carry is left alone: forging it is protection work, not a checksum.",
+                "MED17 / EDC17", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
+
+        var result = Medc17Fixer.Fix(_image, scan.Blocks);
+        if (result.AddCorrected + result.CrcCorrected > 0) Changed = true;
+        Reload();
+        MessageBox.Show(this,
+            $"{result.AddCorrected} additive and {result.CrcCorrected} CRC32 checksum(s) corrected." + Environment.NewLine +
+            (result.AllValid ? "Every checksum now holds." : $"{result.StillInvalid} still do not: " + Environment.NewLine + string.Join(Environment.NewLine, result.Notes)),
+            "MED17 / EDC17", MessageBoxButton.OK, result.AllValid ? MessageBoxImage.Information : MessageBoxImage.Warning);
     }
 
     private void Fix()
