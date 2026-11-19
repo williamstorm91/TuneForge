@@ -160,3 +160,23 @@ Rules that fail are shown failing; they are the ones worth fixing.
 The preview calls the same `MapDatabase.ApplyRule` that a full apply and the bulk run use, and a test asserts the two
 agree, so the editor cannot drift from the engine. What it does not do yet is edit *anchors* or add conditions beyond the
 raw range; a rule's anchor comes from the database, which is set when the database is learned.
+
+## Creating a rule from a selection
+
+The rule *editor* had no way to grow a database one map at a time; it does now.
+
+* **In the app:** *Map database › rules editor › Add rule from map…* lists the open project's maps (name, shape, address)
+  and turns the one you pick into a rule. Whatever the map came from — a `.kp`/`.a2l`/`.dam` pack, the map finder, or
+  cells drawn in the hex dump and turned into a map with *New map from hex selection* — it already carries the shape, the
+  address and the raw values a rule needs, so no extra data is asked for.
+* **From the command line:** `tf-inspect mapdb addrule <rom> <db.mapdb> --maps <defs> --map NAME --out <db.mapdb>`, which
+  is the same call. It prints the rule's shape and delta, writes the database, and re-applies it to the same ROM so you
+  see immediately that it fires at the address it was learned from.
+
+A rule is positioned from the database's own anchor when that anchor occurs in the image, and from a freshly found one
+otherwise, so a database grown from a single map can identify the next file of the same software. Adding a map that is
+already in the database **replaces** its rule rather than listing it twice; the address delta is recomputed, so
+re-learning a map after moving it is the way to fix a rule that fires in the wrong place.
+
+Learning from one map is not the same as `mapdb learn`, which writes one rule per map of a whole definition file. Both go
+through the same rule builder, so a rule learned alone and a rule learned in bulk are the same object.

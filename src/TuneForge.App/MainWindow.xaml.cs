@@ -1649,7 +1649,7 @@ public partial class MainWindow : Window
     private void MapDatabaseEditor_Click(object sender, RoutedEventArgs e)
     {
         if (_project == null) return;
-        var window = new Dialogs.MapDatabaseWindow(_project.Original.Image) { Owner = this };
+        var window = new Dialogs.MapDatabaseWindow(_project.Original.Image, _project.Maps) { Owner = this };
         window.ShowDialog();
         if (window.Changed && window.Database.Rules.Count > 0) _dirty = true;
     }

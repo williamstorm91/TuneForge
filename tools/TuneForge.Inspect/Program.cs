@@ -46,7 +46,7 @@ switch (command)
     case "dam": return DamosCommand(path, ValueOf("--rom"), Has("--little"), limit);
     case "kp": return KpCommand(path, ValueOf("--rom"), limit);
     case "csv": return CsvCommand(path, limit);
-    case "mapdb": return MapDbCommand(path, rest, ValueOf("--out"), ValueOf("--anchor"), ValueOf("--against"), ValueOf("--name"), limit);
+    case "mapdb": return MapDbCommand(path, rest, ValueOf("--out"), ValueOf("--anchor"), ValueOf("--against"), ValueOf("--name"), limit, ValueOf("--map"));
     case "script": return ScriptCommand(path, rest.FirstOrDefault(), ValueOf("--write-rom"), Has("--dry-run"), Has("--continue"));
     case "xdf": return XdfCommand(rest, path, ValueOf("--out"));
     case "a2lexport": return A2lExportCommand(path, ValueOf("--out"), ValueOf("--rom"));
@@ -90,6 +90,9 @@ void Usage()
           mapdb learn <rom> <defs> --out db.mapdb [--anchor TEXT] [--name N]
                                          learn a rule database from .kp/.a2l/.dam/.csv definitions that fit the rom
           mapdb apply <rom> db.mapdb [--against <defs>] [--limit N]
+          mapdb addrule <rom> db.mapdb --maps defs --map NAME --out db.mapdb [--anchor TEXT]
+                                         add one rule for one map of this rom - from a description file, the map finder, or
+                                         a selection turned into a map - positioned from the database's anchor
           mapdb bulk <folder> db.mapdb --out <dir> [--combined]
                                          apply a database to every read in a folder, writing a map list per file
           projects update <folder> --properties file.json [--commit] [--no-backup] [--only TEXT]
@@ -1167,10 +1170,11 @@ int ScriptCommand(string romPath, string? scriptPath, string? writeRomPath, bool
 }
 
 int MapDbCommand(string actionArg, List<string> rest, string? outPath, string? anchorText, string? againstPath,
-    string? name, int limit)
+    string? name, int limit, string? mapName = null)
 {
     string action = actionArg.ToLowerInvariant();
     if (rest.Count < 1 || (action == "learn" && rest.Count < 2)) { Usage(); return 2; }
+    if (action == "addrule" && (rest.Count < 2 || mapName == null || outPath == null)) { Usage(); return 2; }
     // bulk works on a folder, so the image is loaded only by the actions that take a file
     BinaryImage? LoadImage()
     {
@@ -1207,6 +1211,52 @@ int MapDbCommand(string actionArg, List<string> rest, string? outPath, string? a
             db.Save(outPath);
             Console.WriteLine($"  written to {outPath}");
         }
+        return check.Matches.Count == db.Rules.Count ? 0 : 1;
+    }
+
+    if (action == "addrule")
+    {
+        if (rest.Count < 2 || mapName == null || outPath == null) { Usage(); return 2; }
+        if (LoadImage() is not { } image) return 1;
+        MapDatabase db;
+        try { db = MapDatabase.Load(rest[1]); }
+        catch (Exception ex) when (ex is FormatException or IOException or InvalidDataException)
+        {
+            Console.Error.WriteLine($"{Path.GetFileName(rest[1])}: {ex.Message}");
+            return 1;
+        }
+        string? defs = ValueOf("--maps");
+        if (defs == null)
+        {
+            Console.Error.WriteLine("addrule needs --maps <file.kp|.a2l|.dam|.csv>: the rule is learned from a definition");
+            return 2;
+        }
+        List<MapDefinition> maps;
+        try { maps = LoadDefinitions(defs, image); }
+        catch (Exception ex) when (ex is FormatException or IOException or InvalidDataException)
+        {
+            Console.Error.WriteLine($"{Path.GetFileName(defs)}: {ex.Message}");
+            return 1;
+        }
+        var map = maps.FirstOrDefault(m => m.Name == mapName)
+                  ?? maps.FirstOrDefault(m => string.Equals(m.Name, mapName, StringComparison.OrdinalIgnoreCase));
+        if (map == null)
+        {
+            Console.Error.WriteLine($"{Path.GetFileName(rest[0])}: no map called '{mapName}' ({maps.Count} definition(s))");
+            return 1;
+        }
+        var rule = db.AddRule(map, image, ValueOf("--anchor") ?? "");
+        if (rule == null)
+        {
+            Console.Error.WriteLine($"'{map.Name}' does not fit inside the image; nothing was added");
+            return 1;
+        }
+        db.Save(outPath);
+        Console.WriteLine($"'{rule.MapName}' {rule.Columns}x{rule.Rows} delta {rule.AddressDelta?.ToString("+#;-#;0") ?? "-"}: " +
+                          $"{db.Rules.Count} rule(s) written to {outPath}");
+        var check = db.Apply(image);
+        Console.WriteLine($"  re-applied to this rom: {check.Matches.Count} of {db.Rules.Count} match" +
+                          (check.Matches.Count > 0 ? $" (the new rule at 0x{check.Matches[^1].Map.Address:X})" : ""));
         return check.Matches.Count == db.Rules.Count ? 0 : 1;
     }
 

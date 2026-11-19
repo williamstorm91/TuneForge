@@ -20,6 +20,7 @@ public sealed class MapDatabaseWindow : Window
     public sealed record Row(string Name, string Shape, string Factor, string Delta, string Preview);
 
     private readonly BinaryImage _original;
+    private readonly IReadOnlyList<MapDefinition> _maps;
     private readonly TextBox _file = new() { IsReadOnly = true, Margin = new Thickness(0, 0, 8, 0), MinWidth = 380 };
     private readonly ListView _list = new();
     private readonly StackPanel _fields = new() { Margin = new Thickness(12, 8, 12, 8) };
@@ -31,9 +32,10 @@ public sealed class MapDatabaseWindow : Window
     private List<Row> _rows = [];
     private bool _dirty;
 
-    public MapDatabaseWindow(BinaryImage original)
+    public MapDatabaseWindow(BinaryImage original, IReadOnlyList<MapDefinition>? maps = null)
     {
         _original = original;
+        _maps = maps ?? [];
         Title = "Map database";
         Width = 1080;
         Height = 620;
@@ -274,13 +276,45 @@ public sealed class MapDatabaseWindow : Window
         }
     }
 
+    /// <summary>
+    /// One rule from one map of the open project - "create a rule from this selection". Whatever the map came from (a
+    /// description file, the map finder, or cells drawn in the hex dump and turned into a map) already has the shape, the
+    /// address and the raw values a rule needs; the anchor is the database's, or the best one in the file.
+    /// </summary>
     private void AddFromProjectMap()
     {
-        // the caller's project maps are not passed in: this window is about the database against an original, and a rule
-        // is added from a map by opening the map database from the main window's menu instead
-        MessageBox.Show(this, "Add a rule from a map: choose Map database › learn from this project in the main window, " +
-                              "which writes one rule per map and lets you fine-tune them here.",
-            Title, MessageBoxButton.OK, MessageBoxImage.Information);
+        if (_maps.Count == 0)
+        {
+            MessageBox.Show(this, "This window was opened without a project, so there are no maps to learn a rule from." +
+                                  Environment.NewLine + Environment.NewLine +
+                                  "Open a project and use Map database › rules editor, where 'Add rule from map…' lists its maps.",
+                Title, MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+
+        var items = _maps
+            .OrderBy(m => m.Folder, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(m => m.Name, StringComparer.OrdinalIgnoreCase)
+            .Select(m => new PickerWindow.Item(m, m.Name, $"{m.Columns}x{m.Rows}", $"0x{m.Address:X}"))
+            .ToList();
+        var picker = new PickerWindow("Add a rule from a map", "Which map should become a rule?", items,
+            ("Map", "Shape", "Address"), "Add rule") { Owner = this };
+        if (picker.ShowDialog() != true || picker.Selected is not MapDefinition map) return;
+
+        var rule = _database.AddRule(map, _original);
+        if (rule == null)
+        {
+            MessageBox.Show(this, $"'{map.Name}' does not fit inside this image, so it cannot be learned from it.",
+                Title, MessageBoxButton.OK, MessageBoxImage.Warning);
+            return;
+        }
+
+        _dirty = true;
+        Fill();
+        _list.SelectedItem = _rows.FirstOrDefault(r => r.Name == rule.MapName);
+        _status.Text = $"Added '{rule.MapName}' ({rule.Columns}x{rule.Rows}, " +
+                       $"{(rule.AddressDelta is { } d ? $"delta {d:+#;-#;0}" : "shape only")}) — " +
+                       $"{_database.Rules.Count} rule(s). Preview to see where it fires.";
     }
 
     private void DeleteRule()
