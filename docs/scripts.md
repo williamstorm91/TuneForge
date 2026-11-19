@@ -151,3 +151,24 @@ Not a programming language: there are no functions, no lists, no string handling
 A job that needs those needs a program — the engine is a library (`TuneForge.Core.Maps`, `TuneForge.Core.Checksums`) and
 a .NET script or a small console project can drive it directly, which is what `tf-inspect` does. A rule-based `where`
 filter, a `foreach map` body that can name the map it is on, and a step-by-step trace are the obvious next additions.
+
+## Watching a script run
+
+```
+tf-inspect script <rom> <file.tfs> --maps <defs> --dry-run --trace
+```
+
+`--trace` prints one line per executed command - its number in the file, how many maps were selected afterwards, how many
+cells it changed and the line as it ran, with variables substituted:
+
+```
+  line  selection  changed  command
+     1          0        0  let gain = 5
+     2          2        0  select folder Injection
+     3          2       32  add percent 10
+     5          2        0  select folder "Injection"
+```
+
+A wrong selection is the usual scripting mistake, and this is the record that shows which line made it: a `select` that
+matched nothing is visible before the `add` that followed it, and a loop body shows one line per iteration. The same
+trace is in `ScriptResult.Trace` for callers, so a report or a dialog can show it without re-running anything.

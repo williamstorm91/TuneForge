@@ -389,4 +389,37 @@ public class MapScriptBlockTests
         Assert.True(result.Ok, result.Report());
         Assert.True(result.CommandsRun <= 100_000);
     }
+
+    [Fact]
+    public void TheTraceShowsEveryLineWithTheSelectionItLeft()
+    {
+        var image = Rom(out var maps);
+        var ctx = new ScriptContext(image, maps) { DryRun = true };
+        var result = MapScript.Run("""
+            let gain = 5
+            select folder Injection
+            add percent 10
+            foreach folder as F
+              select folder "$F"
+            endforeach
+            """, ctx);
+
+        Assert.True(result.Ok, result.Report());
+        var trace = Assert.IsAssignableFrom<System.Collections.Generic.IReadOnlyList<ScriptStep>>(result.Trace);
+
+        // one step per executed line, in order, with the line number the script shows in an error
+        Assert.Equal(new[] { 1, 2, 3, 5, 5 }, trace.Select(s => s.Line).ToArray());
+        Assert.Equal("let gain = 5", trace[0].Command);
+        Assert.Equal(0, trace[0].Selected);
+        int injection = maps.Count(m => m.Folder == "Injection");
+        Assert.Equal(injection, trace[1].Selected);               // both Injection maps
+        Assert.Equal(injection * 16, trace[2].Changed);           // 4x4 cells each
+        Assert.Equal(2, trace.Skip(3).Count());                   // the loop body ran once per folder
+        Assert.All(trace.Skip(3), s => Assert.True(s.Selected >= 1));
+
+        // every step names the command as it was executed, with variables substituted
+        Assert.Equal("select folder Injection", trace[1].Command);
+        // the loop's own quoted selector, with the variable substituted - folder order decides which comes first
+        Assert.StartsWith("select folder \"", trace[3].Command);
+    }
 }

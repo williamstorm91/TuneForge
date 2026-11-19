@@ -14,6 +14,8 @@ using TuneForge.Core.Projects;
 // Exit code 1 means something did not verify.
 
 if (args.Length < 2) { Usage(); return 2; }
+// map names and folders are German more often than not; without this the console mangles them
+try { Console.OutputEncoding = System.Text.Encoding.UTF8; } catch (IOException) { /* a redirected console may refuse */ }
 string command = args[0].ToLowerInvariant();
 string path = args[1];
 
@@ -1186,8 +1188,12 @@ int ScriptCommand(string romPath, string? scriptPath, string? writeRomPath, bool
     {
         Console.WriteLine("  line  selection  changed  command");
         foreach (var step in result.Trace)
-            Console.WriteLine($"  {step.Line,4}  {step.Selected,9}  {step.Changed,7}  {step.Command}" +
-                              (step.Note is { Length: > 0 } note ? $"   ({Trunc(note, 44)})" : ""));
+        {
+            // the selection column already says how many maps a `select` left, so its note would only repeat it
+            string note = step.Note is { Length: > 0 } n && !n.StartsWith("selected ", StringComparison.Ordinal)
+                ? $"   ({Trunc(n, 44)})" : "";
+            Console.WriteLine($"  {step.Line,4}  {step.Selected,9}  {step.Changed,7}  {step.Command}{note}");
+        }
     }
     Console.WriteLine(result.Report());
 
