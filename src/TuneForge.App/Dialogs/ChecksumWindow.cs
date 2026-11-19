@@ -63,7 +63,8 @@ public sealed class ChecksumWindow : Window
         B("Auto-detect…", (_, _) => Detect()).ToolTip = "Find checksums in the unmodified original (only verified matches are offered)";
         B("Read from ROM…", (_, _) => ReadFromRom()).ToolTip = "Build the layout from the checksum tables inside a Bosch ME7 ROM";
         B("MED17/EDC17…", (_, _) => Medc17()).ToolTip = "Read and correct the checksum tables of a modern Bosch MED17/EDC17 file";
-        B("EDC16…", (_, _) => Edc16()).ToolTip = "Read and correct the protected regions of a Bosch EDC16U1/U31/U34 file";
+        B("EDC16…", (_, _) => Edc16()).ToolTip = "Read and correct the protected regions of a Bosch EDC16 file (U1/U31/U34/C31/C35/C39)";
+        B("EDC15P…", (_, _) => Edc15()).ToolTip = "Read and correct the v4.1 regions of a Bosch EDC15P (VAG TDI) file";
         B("Import layout…", (_, _) => ImportLayout()).ToolTip = "Load a TuneForge layout (.tfchk) or an ME7Sum .ini for this ECU";
         B("Save layout…", (_, _) => SaveLayout()).ToolTip = "Write these blocks as a reusable .tfchk layout";
         B("Apply preset…", (_, _) => ApplyPreset());
@@ -315,6 +316,51 @@ public sealed class ChecksumWindow : Window
     /// EDC16 checksums: every protected region the file declares sums to a constant (see <see cref="Edc16Scanner"/>), so a
     /// file is checked against its own tables and corrected by absorbing the difference into each region's checksum dword.
     /// </summary>
+    /// <summary>
+    /// EDC15P (VAG TDI v4.1): fixed regions whose last four bytes carry a 16-bit rolling sum. The layout is only adopted
+    /// when at least half its regions reproduce, which is what keeps the "2002" walk - same marker, different arithmetic -
+    /// from being "corrected" with the wrong sums.
+    /// </summary>
+    private void Edc15()
+    {
+        var scan = Edc15Scanner.Scan(_image.Span);
+        if (scan.Regions.Count == 0)
+        {
+            MessageBox.Show(this,
+                "No EDC15P (v4.1) checksum regions in this version." + Environment.NewLine + Environment.NewLine +
+                string.Join(Environment.NewLine, scan.Notes),
+                "EDC15P", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+
+        var report = new System.Text.StringBuilder();
+        report.AppendLine(scan.Variant);
+        foreach (var region in scan.Regions)
+            report.AppendLine($"0x{region.Start:X6}-0x{region.End - 1:X6}  " +
+                              (region.Empty ? "padding, skipped" : region.Valid ? "OK" : $"stored 0x{region.Stored:X8}, would be 0x{region.Calculated:X8}"));
+
+        if (scan.AllValid)
+        {
+            MessageBox.Show(this, "Every EDC15P region reproduces." + Environment.NewLine + Environment.NewLine + report,
+                "EDC15P", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+
+        if (MessageBox.Show(this,
+                $"{scan.CheckableCount - scan.VerifiedCount} of {scan.CheckableCount} EDC15P region(s) do not reproduce." +
+                Environment.NewLine + Environment.NewLine + report + Environment.NewLine +
+                "Correct them? Each region's own checksum dword is rewritten from the region's contents.",
+                "EDC15P", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
+
+        int corrected = Edc15Scanner.Fix(_image, scan.Regions);
+        if (corrected > 0) Changed = true;
+        Reload();
+        var after = Edc15Scanner.Scan(_image.Span);
+        MessageBox.Show(this, $"{corrected} region(s) corrected. " +
+                              (after.AllValid ? "Every region now reproduces." : "Some still do not."),
+            "EDC15P", MessageBoxButton.OK, after.AllValid ? MessageBoxImage.Information : MessageBoxImage.Warning);
+    }
+
     private void Edc16()
     {
         var scan = Edc16Scanner.Scan(_image.Span);
