@@ -24,7 +24,7 @@ string path = args[1];
 var valueOptions = new[]
 {
     "--limit", "--a2l", "--kp", "--rom", "--write", "--write-rom",
-    "--map", "--row", "--column", "--out", "--write-defs", "--maps",
+    "--map", "--row", "--column", "--out", "--write-defs", "--maps", "--ext",
 };
 var positionals = new List<string>();
 var flags = new HashSet<string>();
@@ -71,6 +71,7 @@ switch (command)
     case "identify": return IdentifyCommand(path);
     case "medc17": return Medc17Command(path, limit, Has("--fix"), ValueOf("--write-rom"));
     case "edc16": return Edc16Command(path, limit, Has("--fix"), ValueOf("--write-rom"));
+    case "coverage": return CoverageCommand(path, ValueOf("--out"), limit, ValueOf("--ext"));
     case "sync": return SyncCommand(path, rest.FirstOrDefault(), limit);
     case "diff": return DiffCommand(path, rest.FirstOrDefault(), ValueOf("--maps"), limit);
     case "scan": return ScanCommand(path, ValueOf("--db"), ValueOf("--out"), Has("--flat"), Has("--all"));
@@ -127,6 +128,9 @@ void Usage()
           diff <a.bin> <b.bin> [--maps <defs>] [--limit N]
                                          what changed between two files, and which definitions the changes fall in
           sync <rom> <defs> [--limit N]  what a definition file would change against the definitions the rom implies
+          coverage <folder> [--out report.csv] [--ext bin,ori,mod] [--limit N]
+                                         which files in a folder have a checksum layout this build can read, how many
+                                         verified, how many were corrected in memory, and what has no reader yet
           edc16 <file> [--limit N] [--fix [--write-rom out.bin]]
                                          read and check the protected regions an EDC16U1/U31/U34 file declares;
                                          --fix absorbs the difference into each region's checksum dword
@@ -1004,6 +1008,53 @@ int SyncCommand(string romPath, string? defsPath, int limit)
         Console.WriteLine($"  0x{map.Address:X6} {map.Columns,3}x{map.Rows,-3} {map.CellType,-7} {Trunc(map.Name, 26),-26} {Trunc(map.Folder, 22)}");
     Console.WriteLine("  (the app applies these to an open project: Export & import > update map list)");
     return 0;
+}
+
+int CoverageCommand(string folder, string? outPath, int limit, string? extList)
+{
+    if (!Directory.Exists(folder))
+    {
+        Console.Error.WriteLine($"{folder}: no such folder");
+        return 1;
+    }
+
+    var options = new TuneForge.Core.Checksums.ChecksumCoverage.Options();
+    if (extList != null && extList.Length > 0) options.Extensions = extList.Split(',', StringSplitOptions.RemoveEmptyEntries);
+
+    var watch = System.Diagnostics.Stopwatch.StartNew();
+    TuneForge.Core.Checksums.CoverageReport report;
+    try { report = TuneForge.Core.Checksums.ChecksumCoverage.Sweep(folder, options); }
+    catch (DirectoryNotFoundException ex) { Console.Error.WriteLine(ex.Message); return 1; }
+
+    Console.WriteLine($"{Path.GetFullPath(folder)} in {watch.Elapsed.TotalSeconds:F0}s");
+    Console.WriteLine("  " + report.Summary());
+    Console.WriteLine();
+    Console.WriteLine("  engine      files  verified  corrected  failed");
+    foreach (var (engine, files, verified, corrected, failed) in report.ByEngine())
+        Console.WriteLine($"  {engine,-10} {files,6:N0}  {verified,8:N0}  {corrected,9:N0}  {failed,6:N0}");
+
+    var gaps = report.Gaps().Where(g => g.Files > 0).Take(limit).ToList();
+    if (gaps.Count > 0)
+    {
+        Console.WriteLine();
+        Console.WriteLine("  no reader yet, by what the file says it is:");
+        foreach (var (family, files) in gaps) Console.WriteLine($"    {family,-24} {files,6:N0}");
+    }
+
+    if (outPath != null)
+    {
+        try
+        {
+            File.WriteAllText(outPath, report.ToCsv());
+            Console.WriteLine($"\n  per-file report written to {outPath}");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Console.Error.WriteLine($"{outPath}: {ex.Message}");
+            return 1;
+        }
+    }
+    return report.FailedToCorrect == 0 ? 0 : 1;
 }
 
 int Edc16Command(string path, int limit, bool fix, string? writeRomPath)
