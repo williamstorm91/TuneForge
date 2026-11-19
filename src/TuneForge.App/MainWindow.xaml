@@ -107,6 +107,7 @@
                 <MenuItem Header="Remove a column from this map… (as new version)" Click="TrimColumn_Click" ToolTip="Take one column out of the open map: the file gets smaller, the map shrinks and every address after it moves" />
                 <Separator />
                 <MenuItem Header="Map _properties…" InputGestureText="F2" Click="EditMap_Click" />
+                <MenuItem Header="Edit a_xis values…" Click="EditAxis_Click" ToolTip="Read, edit, straighten or reverse the numbers along the map's edges, or keep them in the definition" />
                 <MenuItem Header="_Translate map texts with a glossary…" Click="Translate_Click" ToolTip="German Bosch texts into English; the glossary is a CSV you can edit" />
                 <MenuItem Header="Du_plicate map" Click="DuplicateMap_Click" />
                 <MenuItem Header="De_lete map" Click="DeleteMap_Click" />
@@ -132,6 +133,16 @@
                 <MenuItem Header="Show _difference" Click="DisplayMode_Click" Tag="1" />
                 <MenuItem Header="Show difference in _percent" Click="DisplayMode_Click" Tag="2" />
                 <MenuItem Header="Show _comparison values" Click="DisplayMode_Click" Tag="3" />
+                <Separator />
+                <MenuItem Header="3D view: _surface" IsCheckable="True" IsChecked="True" Click="ChartStyle_Click" Tag="0" />
+                <MenuItem Header="3D view: _wireframe" IsCheckable="True" Click="ChartStyle_Click" Tag="1" />
+                <MenuItem Header="3D view: surface + wire grid" IsCheckable="True" Click="ChartStyle_Click" Tag="2" />
+                <MenuItem x:Name="ChartGridItem" Header="Chart _grid" IsCheckable="True" IsChecked="True" Click="ChartOption_Click" Tag="grid" ToolTip="Floor grid under the surface, and the chart's scale lines" />
+                <MenuItem x:Name="ChartLegendItem" Header="Colour _legend" IsCheckable="True" IsChecked="True" Click="ChartOption_Click" Tag="legend" ToolTip="A colour bar with the ends of the value range" />
+                <MenuItem x:Name="ChartShadeItem" Header="_Shaded surface" IsCheckable="True" IsChecked="True" Click="ChartOption_Click" Tag="shade" ToolTip="Light the surface by its slope so ridges read as ridges" />
+                <MenuItem Header="_Fit the colour range to the selection" Click="ChartFit_Click" Tag="selection" ToolTip="Zoom the colours and the height onto the selected cells, so a small change is visible" />
+                <MenuItem Header="Fit the colour range to the whole _map" Click="ChartFit_Click" Tag="map" />
+                <MenuItem Header="_Reset the 2D/3D view" Click="ChartReset_Click" ToolTip="Undo rotation, zoom and panning (double-clicking a chart does the same)" />
                 <Separator />
                 <MenuItem Header="_Hexdump" Click="ShowHex_Click" />
                 <MenuItem Header="Binary 2D _graph" Click="ShowGraph_Click" />

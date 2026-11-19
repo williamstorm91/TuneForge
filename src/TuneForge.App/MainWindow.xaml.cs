@@ -1984,6 +1984,69 @@ public partial class MainWindow : Window
             MessageBoxButton.OK, MessageBoxImage.Information);
     }
 
+    /// <summary>3D: surface, wireframe, or both. Exactly one of the three is ticked at a time.</summary>
+    private void ChartStyle_Click(object sender, RoutedEventArgs e)
+    {
+        if (ActiveDoc is not { } d || sender is not MenuItem item || item.Tag is not string tag) return;
+        d.Chart.Surface = (SurfaceStyle)int.Parse(tag, CultureInfo.InvariantCulture);
+        if (item.Parent is ItemsControl parent)
+            foreach (var sibling in parent.Items.OfType<MenuItem>())
+                if (sibling.Tag is string t && t is "0" or "1" or "2") sibling.IsChecked = sibling == item;
+        d.Chart.Refresh();
+    }
+
+    /// <summary>Grid, colour legend and surface shading - each an independent switch.</summary>
+    private void ChartOption_Click(object sender, RoutedEventArgs e)
+    {
+        if (ActiveDoc is not { } d || sender is not MenuItem item || item.Tag is not string tag) return;
+        switch (tag)
+        {
+            case "grid": d.Chart.ShowGrid = item.IsChecked; break;
+            case "legend": d.Chart.ShowLegend = item.IsChecked; break;
+            case "shade": d.Chart.Shade = item.IsChecked; break;
+        }
+        d.Chart.Refresh();
+    }
+
+    private void ChartFit_Click(object sender, RoutedEventArgs e)
+    {
+        if (ActiveDoc is not { } d || sender is not MenuItem item) return;
+        bool selection = (item.Tag as string) == "selection";
+        d.Chart.FitRangeTo(selection ? d.Table.SelectionRect : null);
+        StatusText.Text = selection
+            ? "Colour and height range taken from the selected cells."
+            : "Colour and height range taken from the whole map.";
+    }
+
+    private void ChartReset_Click(object sender, RoutedEventArgs e)
+    {
+        if (ActiveDoc is not { } d) return;
+        d.Chart.ResetView();
+        d.Chart.FitRangeTo(null);
+        StatusText.Text = "View reset.";
+    }
+
+    /// <summary>
+    /// The numbers along the map's edges. An image axis is written into the binary (one undo step); a fixed axis is part
+    /// of the definition, which is recorded on its own, so undoing puts back whichever of the two was changed.
+    /// </summary>
+    private void EditAxis_Click(object sender, RoutedEventArgs e)
+    {
+        if (_project == null || Current == null) return;
+        if (SelectedMap is not { } map) { StatusText.Text = "Open a map first."; return; }
+        if (CurrentIsOriginal) { StatusText.Text = "The original is read only. Select or create another version."; return; }
+
+        var before = _defs?.Capture();
+        var dlg = new AxisWindow(map, Current.Image) { Owner = this };
+        if (dlg.ShowDialog() != true || !dlg.Changed) return;
+
+        if (before != null) _defs!.Commit($"Edit the axes of {map.Name}", before);
+        _dirty = true;
+        OnDefinitionsRestored();
+        UpdateMapRowState();
+        StatusText.Text = $"Axis values updated for {map.Name}. Ctrl+Z undoes it.";
+    }
+
     private void Structure_Click(object sender, RoutedEventArgs e)
     {
         if (_project == null || Current == null) return;

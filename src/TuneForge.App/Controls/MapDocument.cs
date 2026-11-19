@@ -40,7 +40,16 @@ public sealed class MapDocument : DockPanel
         _display.ItemsSource = new[] { "Values", "Difference", "Difference %", "Comparison values" };
         _display.SelectedIndex = 0;
         _display.ToolTip = "Show values, the difference to the comparison version, or the comparison's values";
-        _display.SelectionChanged += (_, _) => Table.Display = (TableDisplay)_display.SelectedIndex;
+        _display.SelectionChanged += (_, _) =>
+        {
+            Table.Display = (TableDisplay)_display.SelectedIndex;
+            SyncChart();
+        };
+        Table.SelectionChanged += rect =>
+        {
+            Chart.Highlight = rect;
+            if (View != 0) Chart.Refresh();
+        };
         var right = new StackPanel { Orientation = Orientation.Horizontal };
         right.Children.Add(new TextBlock { Text = "Show", VerticalAlignment = VerticalAlignment.Center, Foreground = Theme.InkMuted, Margin = new Thickness(0, 0, 6, 0) });
         right.Children.Add(_display);
@@ -97,6 +106,7 @@ public sealed class MapDocument : DockPanel
         for (int i = 0; i < _viewButtons.Count; i++) _viewButtons[i].IsChecked = i == mode;
         bool table = mode is 0 or 3 or 4, chart = mode != 0;
         Chart.Lines2D = mode is 1 or 3;
+        SyncChart();
         _tableRow.Height = table ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
         _chartRow.Height = chart ? new GridLength(mode is 1 or 2 ? 1 : 0.9, GridUnitType.Star) : new GridLength(0);
         _splitRow.Height = table && chart ? new GridLength(5) : new GridLength(0);
@@ -135,7 +145,15 @@ public sealed class MapDocument : DockPanel
     public void Refresh()
     {
         Table.Refresh();
+        SyncChart();
         Chart.Refresh();
         UpdateHeader(!Table.Focusable);
+    }
+
+    /// <summary>Keeps the chart showing what the table shows: the selected cells, and the same values or differences.</summary>
+    private void SyncChart()
+    {
+        Chart.Highlight = Table.SelectionRect;
+        Chart.Difference = Table.Display is TableDisplay.DifferenceAbsolute or TableDisplay.DifferencePercent;
     }
 }

@@ -572,9 +572,13 @@ public sealed class MapTableView : FrameworkElement
         if (y + _cellH > ActualHeight) _offset.ScrollY(y + _cellH - ActualHeight, MaxY);
     }
 
+    /// <summary>Raised whenever the selected rectangle changes, so a chart beside the table can mark it.</summary>
+    public event Action<CellRect>? SelectionChanged;
+
     private void ReportSelection()
     {
         if (_acc == null || _values.Length == 0) return;
+        SelectionChanged?.Invoke(SelectionRect);
         var cells = SelectedCells().ToList();
         var vals = cells.Select(c => _values[c.Row, c.Col]).ToList();
         string orig = _origValues != null ? $"   original {Text.Number(_origValues[_cursor.R, _cursor.C])}" : "";
