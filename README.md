@@ -221,6 +221,12 @@ dotnet run --project tools/TuneForge.LicenseTool -- issue --key ../licensing-key
   version, so the old file survives, and it says that definitions are project-wide. On the reference ROM a 16-byte insert
   moves the calibration area and 100+ definitions read the identical bytes at their new addresses — and the checksums then
   fail, which the docs and the dialog both say. See [docs/structure.md](docs/structure.md).
+- **Remove a row or column.** Edit › Remove a row / column from this map (as new version): the cells of that row or
+  column leave the file, the map is one row or column smaller, and every definition after them moves — a run per column
+  when the map is stored down its columns, so the shape stays right in both layouts. The map's own axis loses its value
+  too, unless another map reads the same axis. On the reference ROM, 100+ definitions read the identical bytes at their
+  new addresses after a trim. `tf-inspect trim <rom> <defs> --map NAME --row N --out new.bin` does the same from the
+  command line and can write the corrected map list. See [docs/structure.md](docs/structure.md).
 - **Project properties as a file.** Export & import › Export project properties writes the vehicle, ECU numbers, customer
   and notes as a small JSON file; importing shows exactly what it would change and leaves fields the file does not mention
   alone. A workshop that does twenty of one engine fills it in once.

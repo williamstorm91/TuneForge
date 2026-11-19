@@ -147,7 +147,7 @@ or why it failed (a `select` that matches nothing and then edits is an error, pe
 
 ## What it is not
 
-No loops, no variables, no conditions. If a job needs those, it needs a program: the engine is a library
-(`TuneForge.Core.Maps`, `TuneForge.Core.Checksums`) and a .NET script or a small console project can drive it directly,
-which is what `tf-inspect` does. A rule-based `where` filter and repeatable blocks are the obvious next additions if
-scripted jobs grow.
+Not a programming language: there are no functions, no lists, no string handling beyond substitution, and no debugger.
+A job that needs those needs a program — the engine is a library (`TuneForge.Core.Maps`, `TuneForge.Core.Checksums`) and
+a .NET script or a small console project can drive it directly, which is what `tf-inspect` does. A rule-based `where`
+filter, a `foreach map` body that can name the map it is on, and a step-by-step trace are the obvious next additions.
