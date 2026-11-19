@@ -221,6 +221,11 @@ dotnet run --project tools/TuneForge.LicenseTool -- issue --key ../licensing-key
   version, so the old file survives, and it says that definitions are project-wide. On the reference ROM a 16-byte insert
   moves the calibration area and 100+ definitions read the identical bytes at their new addresses — and the checksums then
   fail, which the docs and the dialog both say. See [docs/structure.md](docs/structure.md).
+- **2D, 3D and the axes.** The chart follows the table: values or differences, curves, one line per row, or a shaded
+  rotatable surface with a colour legend, real axis ticks and the selection outlined on it. Wheel zooms, drag
+  rotates/pans, double-click resets, and the colour range can be taken from the selection for changes too small to see on
+  the map's own scale. *Edit › Edit axis values…* edits the numbers along the edges — straighten, reverse, copy, or keep
+  them in the definition when the binary has no axis table. See [docs/views.md](docs/views.md).
 - **Remove a row or column.** Edit › Remove a row / column from this map (as new version): the cells of that row or
   column leave the file, the map is one row or column smaller, and every definition after them moves — a run per column
   when the map is stored down its columns, so the shape stays right in both layouts. The map's own axis loses its value
