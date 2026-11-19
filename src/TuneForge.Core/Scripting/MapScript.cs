@@ -21,6 +21,9 @@ public sealed class ScriptContext
     public List<ChecksumBlock> Checksums { get; } = [];
     public List<string> Log { get; } = [];
 
+    /// <summary>One entry per executed line, in order - the step trace a debugger would show.</summary>
+    public List<ScriptStep> Steps { get; } = [];
+
     /// <summary>Compute and report, but do not write to the image. Numbers a dry run would change are real.</summary>
     public bool DryRun { get; init; }
 
@@ -33,13 +36,20 @@ public sealed class ScriptContext
     public CultureInfo Culture { get; init; } = CultureInfo.InvariantCulture;
 }
 
+/// <summary>
+/// One executed line: what it was, how many maps it left selected and how many cells it changed. A script that edits the
+/// wrong selection is the usual mistake, and this is the record that shows which line did it.
+/// </summary>
+public sealed record ScriptStep(int Line, string Command, int Selected, int Changed, string? Note = null);
+
 /// <summary>What running a script produced.</summary>
 public sealed record ScriptResult(
     bool Ok,
     int CommandsRun,
     int CellsChanged,
     IReadOnlyList<string> Log,
-    IReadOnlyList<string> Errors)
+    IReadOnlyList<string> Errors,
+    IReadOnlyList<ScriptStep>? Trace = null)
 {
     /// <summary>The log with errors, for a console or a dialog.</summary>
     public string Report()
@@ -101,7 +111,7 @@ public static class MapScript
         if (state.Errors.Count == 0 && state.CommandsRun > 0)
             ctx.Log.Add($"{state.CommandsRun} command(s) ran, {state.CellsChanged} cell(s) " +
                         $"{(ctx.DryRun ? "would change" : "changed")}.");
-        return new ScriptResult(state.Errors.Count == 0, state.CommandsRun, state.CellsChanged, ctx.Log, state.Errors);
+        return new ScriptResult(state.Errors.Count == 0, state.CommandsRun, state.CellsChanged, ctx.Log, state.Errors, ctx.Steps);
     }
 
     private sealed class State(ScriptContext ctx)
@@ -312,12 +322,15 @@ public static class MapScript
             var parts = t.Skip(1).Where(p => p != "=").ToArray();
             if (parts.Length < 2) throw new ScriptException("let needs a name and a value: let gain = 5");
             state.Vars[parts[0]] = string.Join(" ", parts.Skip(1));
+            state.Context.Steps.Add(new ScriptStep(statement.Line, line, state.Selection.Count, 0));
             return;
         }
         if (cmd == "echo" || cmd == "log")
         {
-            state.Context.Log.Add(string.Join(" ", t.Skip(1)));
+            string said = string.Join(" ", t.Skip(1));
+            state.Context.Log.Add(said);
             state.CommandsRun++;
+            state.Context.Steps.Add(new ScriptStep(statement.Line, line, state.Selection.Count, 0, said));
             return;
         }
 
@@ -325,6 +338,7 @@ public static class MapScript
         state.CommandsRun++;
         state.CellsChanged += changed;
         if (note != null) state.Context.Log.Add(note);
+        state.Context.Steps.Add(new ScriptStep(statement.Line, line, state.Selection.Count, changed, note));
     }
 
     /// <summary>
