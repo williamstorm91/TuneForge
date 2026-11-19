@@ -30,7 +30,7 @@ A zip archive with `project.json` (metadata, maps, checksum blocks, versions wit
 - Map table: heat colours, changed-cell markers, rectangular selection, type to set values, +/− raw steps, =/+/%/× operations, copy/paste (Excel text and WinOLS map text).
 - 2D curve chart and rotatable 3D surface, with the original shown as a ghost.
 - Compare against any version: changed maps (cells, max delta) and changed bytes outside any map.
-- Checksums: configurable blocks (Sum8/16/32, XOR32, CRC-16 CCITT, CRC-32; ranges, store address, byte order, complement, init value). Verify, correct, and correct automatically on save and export.
+- Checksums: configurable blocks (Sum8/16/32, XOR32, CRC-16 CCITT, CRC-32; ranges, store address, byte order, complement, init value). Verify, correct, and correct automatically on save and export. Beyond that, the layouts real ECUs use are read out of the files themselves: Bosch ME7 (64 multipoint blocks plus the two-range main checksum), MED17/EDC17 (block tables, corrected by solving each block's CRC32 adjust dword) and EDC16U1/U31/U34 (a per-region constant, corrected by one subtraction). See [docs/checksum-layouts.md](docs/checksum-layouts.md).
 - Import of TunerPro XDF (tables, constants, categories, linked and fixed axes) and A2L (CHARACTERISTIC VALUE/CURVE/MAP/VAL_BLK, COM/STD/FIX axes, LINEAR/RAT_FUNC, groups, address rebasing).
 
 ## Added in v0.2
