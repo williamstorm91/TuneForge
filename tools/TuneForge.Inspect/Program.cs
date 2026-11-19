@@ -3,6 +3,7 @@ using TuneForge.Core.Binary;
 using TuneForge.Core.Checksums;
 using TuneForge.Core.Import;
 using TuneForge.Core.Maps;
+using TuneForge.Core.Projects;
 
 // Command line inspection of a firmware file with the TuneForge engine, for checking imports and
 // checksum detection against real files:
@@ -21,7 +22,7 @@ string path = args[1];
 var valueOptions = new[]
 {
     "--limit", "--a2l", "--kp", "--rom", "--write", "--write-rom",
-    "--map", "--row", "--column", "--out", "--write-defs",
+    "--map", "--row", "--column", "--out", "--write-defs", "--maps",
 };
 var positionals = new List<string>();
 var flags = new HashSet<string>();
@@ -60,6 +61,8 @@ switch (command)
     {
         if (path.Equals("script", StringComparison.OrdinalIgnoreCase))
             return ProjectsScriptCommand(rest.FirstOrDefault(), rest.Skip(1).FirstOrDefault(), Has("--commit"), Has("--no-backup"), ValueOf("--only"), limit);
+        if (path.Equals("import", StringComparison.OrdinalIgnoreCase))
+            return ProjectsImportCommand(rest.FirstOrDefault() ?? "", ValueOf("--out"), ValueOf("--maps"), Has("--commit"), limit);
         return ProjectsCommand(path, rest, ValueOf("--properties"), Has("--commit"), Has("--no-backup"), ValueOf("--only"), limit);
     }
     case "identify": return IdentifyCommand(path);
@@ -95,6 +98,10 @@ void Usage()
                                          run a script over every project's latest version
                                          apply project properties to every .tfp in a folder (nothing is written
                                          without --commit, and each rewritten project gets a .bak)
+          projects import <folder> [--out dir] [--maps defs] [--commit] [--limit N]
+                                         make a project out of every ECU read in a folder; nothing is written
+                                         without --commit, a read the folder already holds is reported rather
+                                         than imported twice, and --maps gives each new project definitions
           autoimport <folder> [--db x.mapdb] [--state file.json] [--commit] [--limit N]
                                          what arrived in a drop folder since last time; --commit records it
           search <folder> [query] [--flat] [--limit N]
@@ -414,6 +421,58 @@ int DamosCommand(string damosPath, string? romPath, bool little, int limit)
                           (checkedCells > 0 ? $" ({100.0 * inRange / checkedCells:F1}%)" : ""));
     }
     return 0;
+}
+
+int ProjectsImportCommand(string folder, string? outFolder, string? mapsPath, bool commit, int limit)
+{
+    if (folder.Length == 0) { Usage(); return 2; }
+    if (!Directory.Exists(folder))
+    {
+        Console.Error.WriteLine($"{folder}: no such folder");
+        return 1;
+    }
+
+    // definitions are read against each file's own image: an .a2l or .kp names addresses, not file names
+    Func<BinaryImage, IEnumerable<MapDefinition>>? definitions = mapsPath == null
+        ? null
+        : image => LoadDefinitions(mapsPath, image);
+
+    IReadOnlyList<ImportOutcome> outcomes;
+    try
+    {
+        outcomes = ImportDirectory.Run(folder, new ImportDirectoryOptions { OutputFolder = outFolder ?? "" }, definitions, commit);
+    }
+    catch (DirectoryNotFoundException ex)
+    {
+        Console.Error.WriteLine(ex.Message);
+        return 1;
+    }
+
+    int created = outcomes.Count(o => o.Status == ImportStatus.Created);
+    int planned = outcomes.Count(o => o.Status == ImportStatus.Planned);
+    int known = outcomes.Count(o => o.Status == ImportStatus.AlreadyImported);
+    int skipped = outcomes.Count(o => o.Status == ImportStatus.Skipped);
+    int failed = outcomes.Count(o => o.Status == ImportStatus.Failed);
+
+    Console.WriteLine($"{Path.GetFileName(Path.TrimEndingDirectorySeparator(folder))}: {outcomes.Count} file(s) - " +
+                      (commit ? $"{created} project(s) created" : $"{planned} would be imported") +
+                      $", {known} already imported, {skipped} skipped, {failed} failed");
+    var ordered = outcomes
+        .OrderBy(o => o.Status switch
+        {
+            ImportStatus.Failed => 0,
+            ImportStatus.Created or ImportStatus.Planned => 1,
+            ImportStatus.Skipped => 2,
+            _ => 3,
+        })
+        .ToList();
+    if (limit != 0)
+    {
+        Console.Write(ImportDirectory.ToLines(ordered.Take(limit)));
+        if (ordered.Count > limit) Console.WriteLine($"  ... {ordered.Count - limit} more");
+    }
+    if (!commit && planned > 0) Console.WriteLine("  Nothing was written. Add --commit to create the projects.");
+    return failed == 0 ? 0 : 1;
 }
 
 int ProjectsScriptCommand(string? folder, string? scriptPath, bool commit, bool noBackup, string? only, int limit)
