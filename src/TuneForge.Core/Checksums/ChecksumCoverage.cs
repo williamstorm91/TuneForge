@@ -129,6 +129,15 @@ public static class ChecksumCoverage
                 return new CoverageRow(path, data.Length, family, "medc17", medc17.CheckableCount, before, after, "");
             }
 
+            var edc15 = Edc15Scanner.Scan(image.Span);
+            if (edc15.Regions.Count > 0)
+            {
+                int before = edc15.Regions.Count(r => !r.Empty && !r.Valid);
+                if (before > 0) Edc15Scanner.Fix(image, edc15.Regions);
+                int after = Edc15Scanner.Scan(image.Span).Regions.Count(r => !r.Empty && !r.Valid);
+                return new CoverageRow(path, data.Length, family, "edc15", edc15.CheckableCount, before, after, "");
+            }
+
             try
             {
                 var layout = ChecksumLayout.FromMe7Rom(image.Span, 0x00800000, System.IO.Path.GetFileName(path));

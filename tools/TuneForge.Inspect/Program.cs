@@ -72,6 +72,7 @@ switch (command)
     case "medc17": return Medc17Command(path, limit, Has("--fix"), ValueOf("--write-rom"));
     case "edc16": return Edc16Command(path, limit, Has("--fix"), ValueOf("--write-rom"));
     case "coverage": return CoverageCommand(path, ValueOf("--out"), limit, ValueOf("--ext"));
+    case "edc15": return Edc15Command(path, limit, Has("--fix"), ValueOf("--write-rom"));
     case "sync": return SyncCommand(path, rest.FirstOrDefault(), limit);
     case "diff": return DiffCommand(path, rest.FirstOrDefault(), ValueOf("--maps"), limit);
     case "scan": return ScanCommand(path, ValueOf("--db"), ValueOf("--out"), Has("--flat"), Has("--all"));
@@ -128,6 +129,8 @@ void Usage()
           diff <a.bin> <b.bin> [--maps <defs>] [--limit N]
                                          what changed between two files, and which definitions the changes fall in
           sync <rom> <defs> [--limit N]  what a definition file would change against the definitions the rom implies
+          edc15 <file> [--limit N] [--fix [--write-rom out.bin]]
+                                         read and check the v4.1 regions of a Bosch EDC15P (VAG TDI) file
           coverage <folder> [--out report.csv] [--ext bin,ori,mod] [--limit N]
                                          which files in a folder have a checksum layout this build can read, how many
                                          verified, how many were corrected in memory, and what has no reader yet
@@ -1008,6 +1011,52 @@ int SyncCommand(string romPath, string? defsPath, int limit)
         Console.WriteLine($"  0x{map.Address:X6} {map.Columns,3}x{map.Rows,-3} {map.CellType,-7} {Trunc(map.Name, 26),-26} {Trunc(map.Folder, 22)}");
     Console.WriteLine("  (the app applies these to an open project: Export & import > update map list)");
     return 0;
+}
+
+int Edc15Command(string path, int limit, bool fix, string? writeRomPath)
+{
+    BinaryImage image;
+    try { image = new BinaryImage(FirmwareFile.Load(path).Data); }
+    catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException)
+    {
+        Console.Error.WriteLine($"{path}: {ex.Message}");
+        return 1;
+    }
+
+    var scan = TuneForge.Core.Checksums.Edc15Scanner.Scan(image.Span);
+    Console.WriteLine($"{Path.GetFileName(path)}: {image.Length:N0} bytes");
+    if (scan.Regions.Count == 0)
+    {
+        foreach (var note in scan.Notes) Console.WriteLine($"  ! {note}");
+        return 2;
+    }
+
+    Console.WriteLine($"  {scan.Variant}: {scan.CheckableCount} region(s) checked, {scan.VerifiedCount} reproduce" +
+                      (scan.AllValid ? " - every one holds" : ""));
+    foreach (var region in scan.Regions.Take(limit))
+        Console.WriteLine($"    0x{region.Start:X6}-0x{region.End - 1:X6} {(region.Empty ? "padding, skipped" : $"stored 0x{region.Stored:X8} calculated 0x{region.Calculated:X8} {(region.Valid ? "OK" : "differs")}")}");
+    if (scan.Regions.Count > limit) Console.WriteLine($"    ... {scan.Regions.Count - limit} more");
+
+    if (!fix)
+    {
+        Console.WriteLine("  note: this reads what the file declares. Add --fix to correct it.");
+        return scan.AllValid ? 0 : 1;
+    }
+
+    int corrected = TuneForge.Core.Checksums.Edc15Scanner.Fix(image, scan.Regions);
+    var after = TuneForge.Core.Checksums.Edc15Scanner.Scan(image.Span);
+    Console.WriteLine($"  corrected {corrected} region(s); " +
+                      (after.AllValid ? "every region now reproduces" : $"{after.CheckableCount - after.VerifiedCount} still do not"));
+    if (writeRomPath != null)
+    {
+        try { FirmwareFile.Save(writeRomPath, image.Span, 0, FirmwareFormat.Raw); Console.WriteLine($"  written to {writeRomPath}"); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Console.Error.WriteLine($"{writeRomPath}: {ex.Message}");
+            return 1;
+        }
+    }
+    return after.AllValid ? 0 : 1;
 }
 
 int CoverageCommand(string folder, string? outPath, int limit, string? extList)
