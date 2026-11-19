@@ -70,6 +70,7 @@ switch (command)
     }
     case "identify": return IdentifyCommand(path);
     case "medc17": return Medc17Command(path, limit, Has("--fix"), ValueOf("--write-rom"));
+    case "edc16": return Edc16Command(path, limit, Has("--fix"), ValueOf("--write-rom"));
     case "sync": return SyncCommand(path, rest.FirstOrDefault(), limit);
     case "diff": return DiffCommand(path, rest.FirstOrDefault(), ValueOf("--maps"), limit);
     case "scan": return ScanCommand(path, ValueOf("--db"), ValueOf("--out"), Has("--flat"), Has("--all"));
@@ -126,6 +127,9 @@ void Usage()
           diff <a.bin> <b.bin> [--maps <defs>] [--limit N]
                                          what changed between two files, and which definitions the changes fall in
           sync <rom> <defs> [--limit N]  what a definition file would change against the definitions the rom implies
+          edc16 <file> [--limit N] [--fix [--write-rom out.bin]]
+                                         read and check the protected regions an EDC16U1/U31/U34 file declares;
+                                         --fix absorbs the difference into each region's checksum dword
           medc17 <file> [--limit N] [--fix [--write-rom out.bin]]
                                          read the MED17/EDC17 checksum tables a file declares and check them;
                                          --fix corrects them (additive first, then each block's CRC32) and
@@ -1000,6 +1004,57 @@ int SyncCommand(string romPath, string? defsPath, int limit)
         Console.WriteLine($"  0x{map.Address:X6} {map.Columns,3}x{map.Rows,-3} {map.CellType,-7} {Trunc(map.Name, 26),-26} {Trunc(map.Folder, 22)}");
     Console.WriteLine("  (the app applies these to an open project: Export & import > update map list)");
     return 0;
+}
+
+int Edc16Command(string path, int limit, bool fix, string? writeRomPath)
+{
+    BinaryImage image;
+    try { image = new BinaryImage(FirmwareFile.Load(path).Data); }
+    catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException)
+    {
+        Console.Error.WriteLine($"{path}: {ex.Message}");
+        return 1;
+    }
+
+    var scan = TuneForge.Core.Checksums.Edc16Scanner.Scan(image.Span);
+    Console.WriteLine($"{Path.GetFileName(path)}: {image.Length:N0} bytes");
+    if (scan.Regions.Count == 0)
+    {
+        foreach (var note in scan.Notes) Console.WriteLine($"  ! {note}");
+        Console.WriteLine("  looked for the FA DE CA FE CA FE AF FE signature at region + 0x3C, which EDC16U1/U31/U34 and the " +
+                          "calibration area of C39 carry");
+        return 2;
+    }
+
+    Console.WriteLine($"  {scan.Regions.Count} protected region(s), {scan.VerifiedCount} meet the 0x{Edc16Scanner.TargetSum:X8} invariant");
+    foreach (var region in scan.Regions.Take(limit))
+        Console.WriteLine($"    0x{region.Start:X6}-0x{region.End:X6} ({region.Length / 1024,6:N0} KB) checksum at 0x{region.ChecksumOffset:X6} " +
+                          $"sum 0x{region.Sum:X8} stored 0x{region.Stored:X8} {(region.Valid ? "OK" : $"would be 0x{region.Expected:X8}")}");
+    if (scan.Regions.Count > limit) Console.WriteLine($"    ... {scan.Regions.Count - limit} more");
+
+    if (!fix)
+    {
+        Console.WriteLine("  note: this reads what the file declares. Add --fix to correct it.");
+        return scan.AllValid ? 0 : 1;
+    }
+
+    int corrected = TuneForge.Core.Checksums.Edc16Scanner.Fix(image, scan.Regions);
+    var after = TuneForge.Core.Checksums.Edc16Scanner.Scan(image.Span);
+    Console.WriteLine($"  corrected {corrected} region(s); {(after.AllValid ? "every region now meets the invariant" : $"{after.Regions.Count - after.VerifiedCount} still do not")}");
+    if (writeRomPath != null)
+    {
+        try
+        {
+            FirmwareFile.Save(writeRomPath, image.Span, 0, FirmwareFormat.Raw);
+            Console.WriteLine($"  written to {writeRomPath}");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Console.Error.WriteLine($"{writeRomPath}: {ex.Message}");
+            return 1;
+        }
+    }
+    return after.AllValid ? 0 : 1;
 }
 
 int Medc17Command(string path, int limit, bool fix, string? writeRomPath)

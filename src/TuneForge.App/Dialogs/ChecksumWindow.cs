@@ -63,6 +63,7 @@ public sealed class ChecksumWindow : Window
         B("Auto-detect…", (_, _) => Detect()).ToolTip = "Find checksums in the unmodified original (only verified matches are offered)";
         B("Read from ROM…", (_, _) => ReadFromRom()).ToolTip = "Build the layout from the checksum tables inside a Bosch ME7 ROM";
         B("MED17/EDC17…", (_, _) => Medc17()).ToolTip = "Read and correct the checksum tables of a modern Bosch MED17/EDC17 file";
+        B("EDC16…", (_, _) => Edc16()).ToolTip = "Read and correct the protected regions of a Bosch EDC16U1/U31/U34 file";
         B("Import layout…", (_, _) => ImportLayout()).ToolTip = "Load a TuneForge layout (.tfchk) or an ME7Sum .ini for this ECU";
         B("Save layout…", (_, _) => SaveLayout()).ToolTip = "Write these blocks as a reusable .tfchk layout";
         B("Apply preset…", (_, _) => ApplyPreset());
@@ -310,6 +311,51 @@ public sealed class ChecksumWindow : Window
     /// covered range and their CRC target is a constant the block declares, so they are read, checked and corrected by
     /// the MEDC17 scanner and fixer instead of by a <see cref="ChecksumBlock"/>.
     /// </summary>
+    /// <summary>
+    /// EDC16 checksums: every protected region the file declares sums to a constant (see <see cref="Edc16Scanner"/>), so a
+    /// file is checked against its own tables and corrected by absorbing the difference into each region's checksum dword.
+    /// </summary>
+    private void Edc16()
+    {
+        var scan = Edc16Scanner.Scan(_image.Span);
+        if (scan.Regions.Count == 0)
+        {
+            MessageBox.Show(this,
+                "No EDC16 checksum regions in this version." + Environment.NewLine + Environment.NewLine +
+                "EDC16U1/U31/U34 and the calibration area of C39 announce each protected region with a signature at " +
+                "region + 0x3C. Files of another EDC16 variant, and ME7/MED17 files, do not.",
+                "EDC16", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+
+        var report = new System.Text.StringBuilder();
+        foreach (var region in scan.Regions)
+            report.AppendLine($"0x{region.Start:X6}-0x{region.End:X6}  {region.Length / 1024,6:N0} KB  " +
+                              (region.Valid ? "OK" : $"sum 0x{region.Sum:X8}, would be 0x{region.Expected:X8}"));
+
+        if (scan.AllValid)
+        {
+            MessageBox.Show(this, $"Every EDC16 checksum region in this version meets the invariant." +
+                                  Environment.NewLine + Environment.NewLine + report,
+                "EDC16", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+
+        if (MessageBox.Show(this,
+                $"{scan.Regions.Count - scan.VerifiedCount} of {scan.Regions.Count} EDC16 region(s) are out of balance." +
+                Environment.NewLine + Environment.NewLine + report + Environment.NewLine +
+                "Correct them? The difference is absorbed by each region's own checksum dword, and nothing else is written.",
+                "EDC16", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
+
+        int corrected = Edc16Scanner.Fix(_image, scan.Regions);
+        if (corrected > 0) Changed = true;
+        Reload();
+        var after = Edc16Scanner.Scan(_image.Span);
+        MessageBox.Show(this,
+            $"{corrected} region(s) corrected. " + (after.AllValid ? "Every region now meets the invariant." : "Some still do not."),
+            "EDC16", MessageBoxButton.OK, after.AllValid ? MessageBoxImage.Information : MessageBoxImage.Warning);
+    }
+
     private void Medc17()
     {
         var scan = Medc17Scanner.Scan(_image.Span);
