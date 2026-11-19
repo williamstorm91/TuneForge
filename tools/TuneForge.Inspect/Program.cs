@@ -47,7 +47,8 @@ switch (command)
     case "kp": return KpCommand(path, ValueOf("--rom"), limit);
     case "csv": return CsvCommand(path, limit);
     case "mapdb": return MapDbCommand(path, rest, ValueOf("--out"), ValueOf("--anchor"), ValueOf("--against"), ValueOf("--name"), limit, ValueOf("--map"));
-    case "script": return ScriptCommand(path, rest.FirstOrDefault(), ValueOf("--write-rom"), Has("--dry-run"), Has("--continue"));
+    case "script":
+        return ScriptCommand(path, rest.FirstOrDefault(), ValueOf("--write-rom"), Has("--dry-run"), Has("--continue"), Has("--trace"));
     case "xdf": return XdfCommand(rest, path, ValueOf("--out"));
     case "a2lexport": return A2lExportCommand(path, ValueOf("--out"), ValueOf("--rom"));
     case "structure": return StructureCommand(path, ValueOf("--insert"), ValueOf("--delete"), ValueOf("--fill"), ValueOf("--out"));
@@ -66,7 +67,7 @@ switch (command)
         return ProjectsCommand(path, rest, ValueOf("--properties"), Has("--commit"), Has("--no-backup"), ValueOf("--only"), limit);
     }
     case "identify": return IdentifyCommand(path);
-    case "medc17": return Medc17Command(path, limit);
+    case "medc17": return Medc17Command(path, limit, Has("--fix"), ValueOf("--write-rom"));
     case "sync": return SyncCommand(path, rest.FirstOrDefault(), limit);
     case "diff": return DiffCommand(path, rest.FirstOrDefault(), ValueOf("--maps"), limit);
     case "scan": return ScanCommand(path, ValueOf("--db"), ValueOf("--out"), Has("--flat"), Has("--all"));
@@ -123,7 +124,10 @@ void Usage()
           diff <a.bin> <b.bin> [--maps <defs>] [--limit N]
                                          what changed between two files, and which definitions the changes fall in
           sync <rom> <defs> [--limit N]  what a definition file would change against the definitions the rom implies
-          medc17 <file> [--limit N]      read the MEDC17/EDC17 checksum tables a file declares, and check them
+          medc17 <file> [--limit N] [--fix [--write-rom out.bin]]
+                                         read the MED17/EDC17 checksum tables a file declares and check them;
+                                         --fix corrects them (additive first, then each block's CRC32) and
+                                         --write-rom saves the corrected copy
           identify <file>                what ECU is this? family, part numbers, software strings
           scan <folder> [--db x.mapdb] [--out report.csv] [--flat] [--all]
                                          identify every ECU read in a folder; with --db, say which it already knows;
@@ -996,7 +1000,7 @@ int SyncCommand(string romPath, string? defsPath, int limit)
     return 0;
 }
 
-int Medc17Command(string path, int limit)
+int Medc17Command(string path, int limit, bool fix, string? writeRomPath)
 {
     BinaryImage image;
     try { image = new BinaryImage(FirmwareFile.Load(path).Data); }
@@ -1007,19 +1011,46 @@ int Medc17Command(string path, int limit)
     }
     var scan = TuneForge.Core.Checksums.Medc17Scanner.Scan(image.Span);
     Console.WriteLine($"{Path.GetFileName(path)}: {image.Length:N0} bytes");
-    Console.WriteLine($"  {scan.Blocks.Count} block(s), {scan.Structures} checksum structure(s), " +
-                      $"{scan.VerifiedStructures} verified by the algorithms this file declares");
+    Console.WriteLine($"  {scan.Blocks.Count} block(s), {scan.CheckableCount} checkable checksum structure(s), " +
+                      $"{scan.VerifiedCount} verified" +
+                      (scan.ReservedCount > 0 ? $", {scan.ReservedCount} reserved/unprogrammed skipped" : "") +
+                      (scan.AllValid ? " - every checksum this file declares holds" : ""));
     foreach (var block in scan.Blocks)
     {
         Console.WriteLine($"  block 0x{block.Offset:X} {block.BlockName} (size 0x{block.Size:X}, " +
-                          $"{block.VerifiedCount}/{block.Structures.Count} verified{(block.Verified ? ", consistent" : "")})");
+                          (block.Unprogrammed
+                              ? $"{block.Structures.Count} structure(s) reserved/unprogrammed - nothing to verify"
+                              : $"{block.VerifiedCount}/{block.Structures.Count} verified{(block.Verified ? ", consistent" : "")}") + ")");
         foreach (var s in block.Structures.Take(limit))
             Console.WriteLine($"    0x{s.Offset:X} {s.Range} {s.AlgorithmName,-6} seed 0x{s.Seed:X8} " +
                               $"expected 0x{s.Expected:X8} calculated 0x{s.Calculated:X8} {(s.Verified ? "OK" : "differs")}");
     }
     foreach (var note in scan.Notes) Console.WriteLine($"  ! {note}");
-    Console.WriteLine("  note: this reads what a file declares; it adopts nothing and writes nothing.");
-    return scan.Blocks.Count > 0 ? 0 : 2;
+
+    if (!fix)
+    {
+        Console.WriteLine("  note: this reads what a file declares; it adopts nothing. Add --fix to correct it.");
+        return scan.Blocks.Count > 0 ? 0 : 2;
+    }
+
+    var fixResult = TuneForge.Core.Checksums.Medc17Fixer.Fix(image, scan.Blocks);
+    Console.WriteLine($"  corrected {fixResult.AddCorrected} additive checksum(s) and {fixResult.CrcCorrected} CRC32 checksum(s); " +
+                      (fixResult.AllValid ? "every checksum now holds" : $"{fixResult.StillInvalid} still do not"));
+    foreach (var note in fixResult.Notes) Console.WriteLine($"  ! {note}");
+    if (writeRomPath != null)
+    {
+        try
+        {
+            FirmwareFile.Save(writeRomPath, image.Span, 0, FirmwareFormat.Raw);
+            Console.WriteLine($"  written to {writeRomPath}");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Console.Error.WriteLine($"{writeRomPath}: {ex.Message}");
+            return 1;
+        }
+    }
+    return fixResult.AllValid ? 0 : 1;
 }
 
 int IdentifyCommand(string path)
@@ -1087,7 +1118,7 @@ int ScanCommand(string folder, string? dbPath, string? outPath, bool flat, bool 
     return 0;
 }
 
-int ScriptCommand(string romPath, string? scriptPath, string? writeRomPath, bool dryRun, bool continueOnError)
+int ScriptCommand(string romPath, string? scriptPath, string? writeRomPath, bool dryRun, bool continueOnError, bool trace)
 {
     if (scriptPath == null) { Usage(); return 2; }
     BinaryImage image;
@@ -1151,6 +1182,13 @@ int ScriptCommand(string romPath, string? scriptPath, string? writeRomPath, bool
     var result = TuneForge.Core.Scripting.MapScript.Run(script, ctx, continueOnError);
     Console.WriteLine($"{Path.GetFileName(scriptPath)} on {Path.GetFileName(romPath)}" +
                       $" ({maps.Count} map(s){(dryRun ? ", dry run" : "")})");
+    if (trace && result.Trace != null)
+    {
+        Console.WriteLine("  line  selection  changed  command");
+        foreach (var step in result.Trace)
+            Console.WriteLine($"  {step.Line,4}  {step.Selected,9}  {step.Changed,7}  {step.Command}" +
+                              (step.Note is { Length: > 0 } note ? $"   ({Trunc(note, 44)})" : ""));
+    }
     Console.WriteLine(result.Report());
 
     if (writeRomPath != null && !dryRun)
