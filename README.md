@@ -227,6 +227,11 @@ dotnet run --project tools/TuneForge.LicenseTool -- issue --key ../licensing-key
   too, unless another map reads the same axis. On the reference ROM, 100+ definitions read the identical bytes at their
   new addresses after a trim. `tf-inspect trim <rom> <defs> --map NAME --row N --out new.bin` does the same from the
   command line and can write the corrected map list. See [docs/structure.md](docs/structure.md).
+- **Import a folder of reads.** Project › Export & import › Import a folder of reads makes a project out of every ECU
+  read in a folder, one per file, each identified from its own bytes and named after the file. It plans first and writes
+  only after you agree to the counts, and a read whose exact bytes a project already holds is reported rather than
+  imported twice. `tf-inspect projects import <folder> [--out dir] [--maps defs] [--commit]` does it from the command
+  line, and `--maps` gives every new project the same definitions. See [docs/import-directory.md](docs/import-directory.md).
 - **Project properties as a file.** Export & import › Export project properties writes the vehicle, ECU numbers, customer
   and notes as a small JSON file; importing shows exactly what it would change and leaves fields the file does not mention
   alone. A workshop that does twenty of one engine fills it in once.
