@@ -1985,6 +1985,108 @@ public partial class MainWindow : Window
         StatusText.Text = $"New version '{version.Name}': {moved.Count} definition(s) moved, {removed.Count} dropped. Correct the checksums before exporting.";
     }
 
+    private void TrimRow_Click(object sender, RoutedEventArgs e) => TrimMap(TrimAxis.Row);
+
+    private void TrimColumn_Click(object sender, RoutedEventArgs e) => TrimMap(TrimAxis.Column);
+
+    /// <summary>
+    /// Takes one row or column out of the open map. This is a change to the file's size, not to a value, so it follows
+    /// the insert/delete rules: a new version is made, every definition after the removed cells moves, and the map keeps
+    /// its shape minus the row or column that went.
+    /// </summary>
+    private void TrimMap(TrimAxis axis)
+    {
+        if (_project == null || Current == null) return;
+        if (SelectedMap is not { } map) { StatusText.Text = "Open a map first."; return; }
+
+        int count = axis == TrimAxis.Row ? map.Rows : map.Columns;
+        int index = axis == TrimAxis.Row ? ActiveDoc?.Table.SelectionRect.Row0 ?? 0 : ActiveDoc?.Table.SelectionRect.Col0 ?? 0;
+        string what = axis == TrimAxis.Row ? "row" : "column";
+
+        string? answer = InputWindow.Ask(this, $"Remove a {what} from {map.Name}",
+            $"{what} to remove (0 to {count - 1})", Math.Clamp(index, 0, count - 1).ToString(CultureInfo.InvariantCulture));
+        if (answer == null) return;
+        if (!int.TryParse(answer, NumberStyles.Integer, CultureInfo.InvariantCulture, out index))
+        {
+            StatusText.Text = $"'{answer}' is not a {what} number.";
+            return;
+        }
+
+        TrimPlan plan;
+        try
+        {
+            plan = MapTrim.Plan(map, axis, index, _project.Maps);
+        }
+        catch (Exception ex) when (ex is ArgumentOutOfRangeException or InvalidOperationException)
+        {
+            MessageBox.Show(this, ex.Message, $"Remove a {what}", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return;
+        }
+
+        var moves = new List<(MapDefinition Map, int To)>();
+        var dropped = new List<MapDefinition>();
+        var broken = new List<MapDefinition>();
+        int unchanged = 0;
+        foreach (var other in _project.Maps)
+        {
+            if (ReferenceEquals(other, map)) continue;
+            var shift = plan.Shift(other);
+            switch (shift.Outcome)
+            {
+                case ShiftOutcome.Removed: dropped.Add(other); break;
+                case ShiftOutcome.Broken: broken.Add(other); moves.Add((other, shift.Address)); break;
+                case ShiftOutcome.Moved: moves.Add((other, shift.Address)); break;
+                default: unchanged++; break;
+            }
+        }
+
+        string result = axis == TrimAxis.Row ? $"{map.Rows - 1} rows x {map.Columns} columns" : $"{map.Rows} rows x {map.Columns - 1} columns";
+        if (MessageBox.Show(this,
+                $"Make a new version with {what} {index} of '{map.Name}' removed?" + Environment.NewLine + Environment.NewLine +
+                $"The file gets {plan.RemovedBytes} byte(s) smaller and every address after the removed cells moves." + Environment.NewLine +
+                $"'{map.Name}' becomes {result}." +
+                plan.AxisEffect switch
+                {
+                    AxisTrim.ImageCell => Environment.NewLine + "Its own axis loses that value too.",
+                    AxisTrim.FixedValue => Environment.NewLine + "The value also goes from its fixed axis.",
+                    AxisTrim.SharedImageCell => Environment.NewLine + "Its axis is shared with other maps, so its value stays where it is.",
+                    _ => "",
+                } + Environment.NewLine + Environment.NewLine +
+                $"{moves.Count} definition(s) move, {unchanged} stay, {dropped.Count} are dropped, {broken.Count} are cut through." + Environment.NewLine +
+                "Definitions belong to the project, so this moves them for every version. Checksums must be corrected afterwards.",
+                $"Remove a {what}", MessageBoxButton.OKCancel, MessageBoxImage.Question) != MessageBoxResult.OK) return;
+
+        byte[] data;
+        try
+        {
+            data = plan.Apply(Current.Image.Span);
+        }
+        catch (ArgumentOutOfRangeException ex)
+        {
+            MessageBox.Show(this, ex.Message, $"Remove a {what}", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return;
+        }
+
+        RecordDefinitions($"Remove {what} {index} of {map.Name}", () =>
+        {
+            foreach (var (m, to) in moves) m.Address = to;
+            foreach (var m in broken)
+                m.Description = (m.Description + $"  [a {what} was removed beside this map - check it]").Trim();
+            foreach (var m in dropped) _project.Maps.Remove(m);
+            plan.ApplyTo(map);
+        });
+        RebuildMapRows();
+        var version = new ProjectVersion
+        {
+            Name = $"{Current.Name} (no {what} {index} of {map.Name})",
+            Image = new BinaryImage(data),
+            Comment = $"From {Current.Name}: removed {what} {index} of {map.Name}, {plan.RemovedBytes} byte(s) smaller",
+        };
+        AddVersion(version);
+        UpdateMapRowState();
+        StatusText.Text = $"New version '{version.Name}': {moves.Count} definition(s) moved, {dropped.Count} dropped. Correct the checksums before exporting.";
+    }
+
     private void RenameVersion_Click(object sender, RoutedEventArgs e)
     {
         if (_project == null || Current == null || CurrentIsOriginal) return;
