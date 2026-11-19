@@ -167,4 +167,64 @@ public class Me7RomTests
         Assert.All(again.Blocks, b => Assert.True(b.IncludeStoredBytes, b.Name));
         Assert.Equal(0x0FFFE0, again.Blocks[^1].StoreAddress);
     }
+
+    [Fact]
+    public void EveryMe7RomInTheCorpusVerifiesItsOwnLayout()
+    {
+        // the corpus is 12 Bosch ME7 ROMs: eight 1 MB (64 multipoint blocks + the two-range main checksum) and four
+        // 512 KB (32 blocks + main). Each one has to reproduce every checksum it declares, from its own tables.
+        string? root = ReferenceData.Path("roms");
+        if (root == null || !Directory.Exists(root)) return;
+
+        // only the stock reads: 8N0906018CB.bin is the edited reference file whose checksums are stale on purpose,
+        // and it is checked by its own test below
+        var files = Directory.EnumerateFiles(root, "*.bin", SearchOption.AllDirectories)
+            .Where(p => p.Contains(Path.DirectorySeparatorChar + "me7-512k", StringComparison.OrdinalIgnoreCase)
+                        || p.Contains(Path.DirectorySeparatorChar + "me7" + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+            .OrderBy(p => p, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        Assert.True(files.Count >= 8, $"only {files.Count} ME7 ROMs found under {root}");
+
+        int oneMb = 0, halfMb = 0;
+        foreach (string path in files)
+        {
+            var image = new BinaryImage(File.ReadAllBytes(path));
+            var layout = ChecksumLayout.FromMe7Rom(image.Span, 0x00800000, Path.GetFileNameWithoutExtension(path));
+            var results = layout.Verify(image);
+            var bad = results.Where(r => !r.IsValid).ToList();
+            if (bad.Count > 0)
+            {
+                var first = bad[0];
+                Assert.Fail($"{Path.GetFileName(path)}: {bad.Count} of {results.Count} block(s) do not verify; " +
+                            $"first {first.Block.Name} stored 0x{first.Stored:X} calculated 0x{first.Calculated:X}");
+            }
+
+            if (image.Length == 1_048_576) { Assert.Equal(65, results.Count); oneMb++; }
+            else if (image.Length == 524_288) { Assert.Equal(33, results.Count); halfMb++; }
+        }
+        Assert.True(oneMb >= 5 && halfMb >= 3, $"corpus was {oneMb} x 1 MB and {halfMb} x 512 KB");
+    }
+
+    [Fact]
+    public void TheEditedReferenceRomIsReportedAsStaleRatherThanExplainedAway()
+    {
+        string? rom = ReferenceData.File("roms", "8N0906018CB.bin");
+        if (rom == null) return;
+
+        var image = new BinaryImage(File.ReadAllBytes(rom));
+        var layout = ChecksumLayout.FromMe7Rom(image.Span, 0x00800000, "8N0906018CB");
+        var results = layout.Verify(image);
+
+        // a stage-1 file saved without its checksums corrected: the layout still reads out of it, and the verdict is
+        // exactly the blocks that no longer match - 6 multipoint blocks and the main checksum
+        Assert.Equal(65, results.Count);
+        Assert.Equal(7, results.Count(r => !r.IsValid));
+        Assert.False(results.Last().IsValid);
+        Assert.Equal("Main checksum", results.Last().Block.Name);
+
+        // and correcting them makes the same layout verify all 65 without changing anything else
+        int corrected = ChecksumEngine.FixAll(image, layout.Blocks);
+        Assert.Equal(7, corrected);
+        Assert.All(layout.Verify(image), r => Assert.True(r.IsValid, r.Block.Name));
+    }
 }

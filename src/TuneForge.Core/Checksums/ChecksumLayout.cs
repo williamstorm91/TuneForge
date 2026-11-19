@@ -313,7 +313,18 @@ public sealed class ChecksumLayout
             mainRanges.Add(Me7Range((int)(s2 - baseAddress), (int)(e2 - baseAddress)));
 
             // The pair is stored inside one of the two ranges it covers, so v and ~v are part of the sum and cancel.
-            // A complementary pair is a 1-in-2^32 thing, so the ranges - 896 KB of code here - hold exactly one.
+            //
+            // ME7 keeps it in the last 32 bytes of the image (1 MB: 0xFFFE0, 512 KB: 0x7FFE0), so that is where it is
+            // looked for first. Scanning for the first complementary pair instead is not good enough: several ROMs
+            // carry a second copy of the pair further up, and taking that one produced a checksum definition that
+            // reported a correct ROM as broken.
+            int tail = length - 0x20;
+            if (tail >= 0 && tail + 8 <= length)
+            {
+                uint tailValue = ChecksumMath.ReadU32(rom, tail, false);
+                if (tailValue != 0 && tailValue != 0xFFFFFFFF && ChecksumMath.ReadU32(rom, tail + 4, false) == ~tailValue)
+                    mainStore = tail;
+            }
             foreach (var r in mainRanges)
             {
                 for (int at = r.Start & ~1; at + 8 <= r.End && mainStore < 0; at += 2)
