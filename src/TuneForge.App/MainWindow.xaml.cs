@@ -709,6 +709,67 @@ public partial class MainWindow : Window
         AddVersion(new ProjectVersion { Name = Path.GetFileNameWithoutExtension(dlg.FileName), Comment = $"Imported from {dlg.FileName}", Image = new BinaryImage(data) });
     }
 
+    /// <summary>
+    /// Turns a folder of ECU reads into projects, one per file - WinOLS calls this "Import directory". It plans first and
+    /// writes only after the counts are confirmed, because creating a hundred projects by accident is not an undo.
+    /// </summary>
+    private void ImportFolder_Click(object sender, RoutedEventArgs e)
+    {
+        var pick = new OpenFolderDialog { Title = "Folder with ECU reads to import" };
+        if (pick.ShowDialog(this) != true) return;
+        string folder = pick.FolderName;
+
+        IReadOnlyList<ImportOutcome> plan;
+        try { plan = ImportDirectory.Run(folder); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or DirectoryNotFoundException)
+        {
+            MessageBox.Show(this, $"Could not read {folder}:\n{ex.Message}", "Import a folder", MessageBoxButton.OK, MessageBoxImage.Error);
+            return;
+        }
+
+        int would = plan.Count(o => o.Status == ImportStatus.Planned);
+        int known = plan.Count(o => o.Status == ImportStatus.AlreadyImported);
+        int skipped = plan.Count(o => o.Status == ImportStatus.Skipped);
+        int failed = plan.Count(o => o.Status == ImportStatus.Failed);
+        if (would == 0)
+        {
+            MessageBox.Show(this,
+                $"Nothing new to import in {Path.GetFileName(folder)}." + Environment.NewLine +
+                $"{known} read(s) are already projects, {skipped} file(s) were skipped, {failed} could not be read.",
+                "Import a folder", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+
+        if (MessageBox.Show(this,
+                $"Make a project out of each of the {would} read(s) in this folder?" + Environment.NewLine + Environment.NewLine +
+                $"Each file becomes its own project beside it ({ProjectFile.Extension}), with the read kept as the original plus a first " +
+                "working version and whatever identification the binary gives up." + Environment.NewLine +
+                (known > 0 ? $"{known} read(s) are already projects and are left alone." + Environment.NewLine : "") +
+                (skipped > 0 ? $"{skipped} file(s) are skipped: too big, empty, or not a read." + Environment.NewLine : "") + Environment.NewLine +
+                "Maps are not imported: use Maps › Find potential maps, a map database, or update the definitions from a .kp/.a2l afterwards.",
+                "Import a folder", MessageBoxButton.OKCancel, MessageBoxImage.Question) != MessageBoxResult.OK) return;
+
+        IReadOnlyList<ImportOutcome> outcomes;
+        try { outcomes = ImportDirectory.Run(folder, null, null, commit: true); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or DirectoryNotFoundException)
+        {
+            MessageBox.Show(this, $"Could not write the projects:\n{ex.Message}", "Import a folder", MessageBoxButton.OK, MessageBoxImage.Error);
+            return;
+        }
+
+        int created = outcomes.Count(o => o.Status == ImportStatus.Created);
+        var problems = outcomes.Where(o => o.Status is ImportStatus.Failed).Take(6).ToList();
+        StatusText.Text = $"Imported {created} project(s) into {folder}.";
+        MessageBox.Show(this,
+            $"{created} project(s) created in {Path.GetFileName(folder)}." + Environment.NewLine +
+            $"{outcomes.Count(o => o.Status == ImportStatus.AlreadyImported)} already imported, " +
+            $"{outcomes.Count(o => o.Status == ImportStatus.Skipped)} skipped, " +
+            $"{outcomes.Count(o => o.Status == ImportStatus.Failed)} failed." +
+            (problems.Count == 0 ? "" : Environment.NewLine + Environment.NewLine +
+                string.Join(Environment.NewLine, problems.Select(p => $"{p.Name}: {p.Note}"))),
+            "Import a folder", MessageBoxButton.OK, MessageBoxImage.Information);
+    }
+
     private void Exit_Click(object sender, RoutedEventArgs e) => Close();
 
     // ---------------- find / go to ----------------

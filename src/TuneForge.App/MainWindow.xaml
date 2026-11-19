@@ -60,6 +60,7 @@
                 <MenuItem Header="_Export &amp; import">
                     <MenuItem Header="Export current version (bin, Intel HEX, S-record)…" Click="ExportBin_Click" />
                     <MenuItem Header="Import file as new _version (bin, HEX, S-record)…" Click="ImportVersion_Click" />
+                    <MenuItem Header="Import a _folder of reads (a project per file)…" Click="ImportFolder_Click" ToolTip="Identify every ECU read in a folder and keep each one as its own project; a read the folder already holds is not imported twice" />
                     <Separator />
                     <MenuItem Header="Export current map as _CSV…" Click="ExportCsv_Click" />
                     <MenuItem Header="Import _map values from CSV…" Click="ImportCsv_Click" />
