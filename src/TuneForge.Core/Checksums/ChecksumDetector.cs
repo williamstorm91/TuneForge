@@ -50,6 +50,12 @@ public static class ChecksumDetector
         if (options.FindRegionChecksums) found.AddRange(FindRegionChecksums(original, options));
         if (!options.IncludeMediumConfidence) found.RemoveAll(f => f.Confidence == DetectionConfidence.Medium);
 
+        // A stored value that is one byte repeated is a fill pattern - 0xC3C3 is Bosch's pad, 0xFFFF erased, 0x0000
+        // blank - and an unprogrammed region "verifies" against it. An EDC15 file is mostly 0xC3 fill and the detector
+        // reported ten verified checksums on it, every one of them empty. One real checksum equal to 0xC3C3C3C3 is a
+        // 1-in-4-billion coincidence; ten in one file is a fill pattern.
+        found.RemoveAll(f => IsFill(original, f.Block));
+
         // drop duplicates (same store address) keeping the most confident; order so that blocks covering
         // other blocks' stored values are corrected after them
         var unique = found.GroupBy(f => f.Block.StoreAddress).Select(g => g.OrderByDescending(f => f.Confidence).First()).ToList();
@@ -295,5 +301,16 @@ public static class ChecksumDetector
         {
             return false;
         }
+    }
+
+    /// <summary>True when every byte stored for this block is the same fill value, i.e. nothing was written there.</summary>
+    private static bool IsFill(BinaryImage image, ChecksumBlock block)
+    {
+        int size = Math.Max(1, Math.Min(block.StoreSize, 4));
+        if (!image.Contains(block.StoreAddress, size)) return false;
+        byte first = image[block.StoreAddress];
+        for (int i = 1; i < size; i++)
+            if (image[block.StoreAddress + i] != first) return false;
+        return first is 0x00 or 0xFF or 0xC3 or 0xAF;
     }
 }

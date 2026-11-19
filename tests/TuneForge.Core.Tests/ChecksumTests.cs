@@ -84,4 +84,33 @@ public class ChecksumTests
         ChecksumEngine.FixAll(img, [block]);
         Assert.True(ChecksumEngine.Verify(img, block).IsValid); // stable: writing the sum didn't invalidate it
     }
+
+    [Fact]
+    public void AFillRegionIsNotReportedAsChecksums()
+    {
+        // an unprogrammed 0xC3 region whose "stored value" is 0xC3C3: every fill block XORs/sums to the pad, so before
+        // this check an EDC15 read produced ten "verified" checksums that were all empty bytes
+        var data = new byte[0x40000];
+        Array.Fill(data, (byte)0xC3);
+        var image = new BinaryImage(data);
+
+        var found = ChecksumDetector.Detect(image);
+
+        Assert.Empty(found);
+    }
+
+    [Fact]
+    public void ARealFileIsStillDetectedAfterTheFillFilter()
+    {
+        // MED9.1: 63 blocks found by structure, most of them value/~value pairs over 16 KB regions - High confidence, and
+        // the fill filter must not touch them
+        string? rom = ReferenceData.File("roms", "med9", "MED9_STOCK.bin");
+        if (rom == null) return;
+
+        var found = ChecksumDetector.Detect(new BinaryImage(File.ReadAllBytes(rom)));
+
+        Assert.True(found.Count >= 30, $"{found.Count} block(s) found");
+        Assert.Contains(found, f => f.Confidence == DetectionConfidence.High);
+    }
+
 }
