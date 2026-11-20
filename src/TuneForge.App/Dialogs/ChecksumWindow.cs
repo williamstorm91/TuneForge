@@ -60,11 +60,9 @@ public sealed class ChecksumWindow : Window
         B("Remove", (_, _) => Remove());
         B("Correct all", (_, _) => Fix());
         bar.Children.Add(new Separator { Width = 1, Margin = new Thickness(4, 0, 12, 0) });
-        B("Auto-detect…", (_, _) => Detect()).ToolTip = "Find checksums in the unmodified original (only verified matches are offered)";
+        B("Check this file…", (_, _) => CheckFile()).ToolTip =
+            "Read whatever checksum layout this file declares - EDC16, EDC15P, MED17/EDC17, ME7 or a generic table - and correct it";
         B("Read from ROM…", (_, _) => ReadFromRom()).ToolTip = "Build the layout from the checksum tables inside a Bosch ME7 ROM";
-        B("MED17/EDC17…", (_, _) => Medc17()).ToolTip = "Read and correct the checksum tables of a modern Bosch MED17/EDC17 file";
-        B("EDC16…", (_, _) => Edc16()).ToolTip = "Read and correct the protected regions of a Bosch EDC16 file (U1/U31/U34/C31/C35/C39)";
-        B("EDC15P…", (_, _) => Edc15()).ToolTip = "Read and correct the v4.1 regions of a Bosch EDC15P (VAG TDI) file";
         B("Import layout…", (_, _) => ImportLayout()).ToolTip = "Load a TuneForge layout (.tfchk) or an ME7Sum .ini for this ECU";
         B("Save layout…", (_, _) => SaveLayout()).ToolTip = "Write these blocks as a reusable .tfchk layout";
         B("Apply preset…", (_, _) => ApplyPreset());
@@ -400,6 +398,109 @@ public sealed class ChecksumWindow : Window
         MessageBox.Show(this,
             $"{corrected} region(s) corrected. " + (after.AllValid ? "Every region now meets the invariant." : "Some still do not."),
             "EDC16", MessageBoxButton.OK, after.AllValid ? MessageBoxImage.Information : MessageBoxImage.Warning);
+    }
+
+    /// <summary>
+    /// One entry point instead of one button per ECU family. The engines are tried in the order that costs least and
+    /// knows most, and the first one that recognises the file is the one that is reported - EDC16 regions, EDC15P v4.1
+    /// regions, MED17/EDC17 block tables, an ME7 layout read out of the ROM, and finally the generic detector. A file that
+    /// none of them recognises gets that answer, with the reason, rather than a family guessed from its name.
+    /// </summary>
+    private void CheckFile()
+    {
+        var report = new System.Text.StringBuilder();
+        int corrected = 0;
+        string engine = "";
+
+        var edc16 = Edc16Scanner.Scan(_image.Span);
+        if (edc16.Regions.Count > 0)
+        {
+            engine = "EDC16";
+            int broken = edc16.Regions.Count(r => !r.Valid);
+            report.AppendLine($"EDC16: {edc16.Regions.Count} protected region(s), {edc16.Regions.Count - broken} meet the 0x{Edc16Scanner.TargetSum:X8} invariant");
+            foreach (var r in edc16.Regions)
+                report.AppendLine($"   0x{r.Start:X6}-0x{r.End:X6} {(r.Valid ? "OK" : $"stored 0x{r.Stored:X8}, would be 0x{r.Expected:X8}")}");
+            if (broken > 0) corrected = Edc16Scanner.Fix(_image, edc16.Regions);
+        }
+        else if (Edc15Scanner.Scan(_image.Span) is { Regions.Count: > 0 } edc15)
+        {
+            engine = "EDC15P";
+            int broken = edc15.Regions.Count(r => !r.Empty && !r.Valid);
+            report.AppendLine($"{edc15.Variant}: {edc15.CheckableCount} region(s), {edc15.VerifiedCount} reproduce");
+            foreach (var r in edc15.Regions.Where(r => !r.Empty))
+                report.AppendLine($"   0x{r.Start:X6}-0x{r.End - 1:X6} {(r.Valid ? "OK" : $"stored 0x{r.Stored:X8}, would be 0x{r.Calculated:X8}")}");
+            if (broken > 0) corrected = Edc15Scanner.Fix(_image, edc15.Regions);
+        }
+        else if (Medc17Scanner.Scan(_image.Span) is { Blocks.Count: > 0 } medc17)
+        {
+            engine = "MED17/EDC17";
+            int broken = medc17.CheckableCount - medc17.VerifiedCount;
+            report.AppendLine($"MED17/EDC17: {medc17.Blocks.Count} block(s), {medc17.VerifiedCount}/{medc17.CheckableCount} structures hold" +
+                              (medc17.ReservedCount > 0 ? $", {medc17.ReservedCount} reserved" : ""));
+            foreach (var b in medc17.Blocks)
+                report.AppendLine($"   0x{b.Offset:X6} {b.BlockName}{(b.Unprogrammed ? " (reserved)" : $"  {b.VerifiedCount}/{b.Structures.Count}")}");
+            if (broken > 0) corrected = Medc17Fixer.Fix(_image, medc17.Blocks).StillInvalid == 0 ? broken : 0;
+        }
+        else if (TryMe7(out var me7Results))
+        {
+            engine = "ME7";
+            int broken = me7Results.Count(r => !r.IsValid);
+            report.AppendLine($"ME7: {me7Results.Count} block(s), {me7Results.Count - broken} verify");
+            if (broken > 0)
+            {
+                var layout = ChecksumLayout.FromMe7Rom(_image.Span, 0x00800000, "from the ROM");
+                corrected = ChecksumEngine.FixAll(_image, layout.Blocks);
+            }
+        }
+        else
+        {
+            var detected = ChecksumDetector.Detect(_original ?? _image);
+            if (detected.Count > 0)
+            {
+                engine = "generic";
+                var blocks = detected.Select(d => d.Block).ToList();
+                int broken = blocks.Count(b => !ChecksumEngine.Verify(_image, b).IsValid);
+                report.AppendLine($"Generic: {blocks.Count} checksum block(s) found by structure, {blocks.Count - broken} hold");
+                if (broken > 0) corrected = ChecksumEngine.FixAll(_image, blocks);
+            }
+        }
+
+        if (engine.Length == 0)
+        {
+            MessageBox.Show(this,
+                "No checksum layout this build can read was found in this version." + Environment.NewLine + Environment.NewLine +
+                "Tried: EDC16 regions, EDC15P v4.1 regions, MED17/EDC17 block tables, an ME7 layout read from the ROM, and the " +
+                "generic detector. A file whose family is not in that list is reported here instead of being guessed at.",
+                "Checksums", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+
+        if (corrected > 0) Changed = true;
+        Reload();
+        int stillBad = engine switch
+        {
+            "EDC16" => Edc16Scanner.Scan(_image.Span).Regions.Count(r => !r.Valid),
+            "EDC15P" => Edc15Scanner.Scan(_image.Span).Regions.Count(r => !r.Empty && !r.Valid),
+            "MED17/EDC17" => Medc17Scanner.Scan(_image.Span).CheckableCount - Medc17Scanner.Scan(_image.Span).VerifiedCount,
+            _ => 0,
+        };
+        MessageBox.Show(this,
+            report.ToString() + Environment.NewLine +
+            (corrected > 0
+                ? $"{corrected} checksum(s) corrected" + (stillBad == 0 ? "; everything this file declares now holds." : $"; {stillBad} still do not.")
+                : "Everything this file declares already holds."),
+            $"Checksums — {engine}", MessageBoxButton.OK, stillBad == 0 ? MessageBoxImage.Information : MessageBoxImage.Warning);
+    }
+
+    private bool TryMe7(out List<LayoutBlockResult> results)
+    {
+        try
+        {
+            var layout = ChecksumLayout.FromMe7Rom(_image.Span, 0x00800000, "from the ROM");
+            results = layout.Verify(_image);
+            return results.Count > 0;
+        }
+        catch (FormatException) { results = []; return false; }
     }
 
     private void Medc17()
