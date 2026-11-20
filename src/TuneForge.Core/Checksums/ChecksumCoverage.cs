@@ -109,63 +109,10 @@ public static class ChecksumCoverage
         try { family = EcuIdentifier.Identify(image).Family; }
         catch (Exception) { family = ""; }
 
-        try
-        {
-            var edc16 = Edc16Scanner.Scan(image.Span);
-            if (edc16.Regions.Count > 0)
-            {
-                int before = edc16.Regions.Count - edc16.VerifiedCount;
-                if (before > 0) Edc16Scanner.Fix(image, edc16.Regions);
-                int after = Edc16Scanner.Scan(image.Span).Regions.Count(r => !r.Valid);
-                return new CoverageRow(path, data.Length, family, "edc16", edc16.Regions.Count, before, after, "");
-            }
-
-            var medc17 = Medc17Scanner.Scan(image.Span);
-            if (medc17.Blocks.Count > 0)
-            {
-                int before = medc17.CheckableCount - medc17.VerifiedCount;
-                int after = before;
-                if (before > 0) after = Medc17Fixer.Fix(image, medc17.Blocks).StillInvalid;
-                return new CoverageRow(path, data.Length, family, "medc17", medc17.CheckableCount, before, after, "");
-            }
-
-            var edc15 = Edc15Scanner.Scan(image.Span);
-            if (edc15.Regions.Count > 0)
-            {
-                int before = edc15.Regions.Count(r => !r.Empty && !r.Valid);
-                if (before > 0) Edc15Scanner.Fix(image, edc15.Regions);
-                int after = Edc15Scanner.Scan(image.Span).Regions.Count(r => !r.Empty && !r.Valid);
-                return new CoverageRow(path, data.Length, family, "edc15", edc15.CheckableCount, before, after, "");
-            }
-
-            try
-            {
-                var layout = ChecksumLayout.FromMe7Rom(image.Span, 0x00800000, System.IO.Path.GetFileName(path));
-                var results = layout.Verify(image);
-                int before = results.Count(r => !r.IsValid);
-                if (before > 0) ChecksumEngine.FixAll(image, layout.Blocks);
-                int after = layout.Verify(image).Count(r => !r.IsValid);
-                return new CoverageRow(path, data.Length, family, "me7", results.Count, before, after, "");
-            }
-            catch (FormatException) { /* not an ME7 layout - fall through */ }
-
-            if (options.IncludeGenericDetector)
-            {
-                var detected = ChecksumDetector.Detect(image);
-                if (detected.Count > 0)
-                {
-                    var blocks = detected.Select(d => d.Block).ToList();
-                    int before = blocks.Count(b => !ChecksumEngine.Verify(image, b).IsValid);
-                    if (before > 0) ChecksumEngine.FixAll(image, blocks);
-                    int after = blocks.Count(b => !ChecksumEngine.Verify(image, b).IsValid);
-                    return new CoverageRow(path, data.Length, family, "generic", blocks.Count, before, after, "");
-                }
-            }
-            return new CoverageRow(path, data.Length, family, "none", 0, 0, 0, "");
-        }
-        catch (Exception ex) when (ex is InvalidOperationException or ArgumentException or OverflowException)
-        {
-            return new CoverageRow(path, data.Length, family, "none", 0, 0, 0, ex.GetType().Name + ": " + ex.Message);
-        }
+        // the same readers, in the same order, as the app's badge and "Correct checksums now"
+        var before = ChecksumAuto.Inspect(image, null, options.IncludeGenericDetector);
+        if (!before.HasReader) return new CoverageRow(path, data.Length, family, "none", 0, 0, 0, before.Note);
+        int after = before.Invalid == 0 ? 0 : ChecksumAuto.Fix(image, null, options.IncludeGenericDetector).After.Invalid;
+        return new CoverageRow(path, data.Length, family, before.Engine, before.Structures, before.Invalid, after, "");
     }
 }

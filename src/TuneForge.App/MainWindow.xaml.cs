@@ -149,6 +149,7 @@ public partial class MainWindow : Window
         RefreshChanges();
         UpdateTitle();
         UpdateUndoUi();
+        UpdateChecksumBadge(); // undo, redo and edits can all move a checksum in or out of balance
     }
 
     private void UpdateTitle()
@@ -475,8 +476,9 @@ public partial class MainWindow : Window
 
     private void UpdateChecksumBadge()
     {
+        RefreshVerdict();
         if (_project == null || Current == null) { SetBadge("No project", BadgeKind.Neutral); return; }
-        if (_project.Checksums.Count == 0) { SetBadge("No checksums defined", BadgeKind.Warning); return; }
+        if (_project.Checksums.Count == 0) { ShowReaderBadge(); return; }
         try
         {
             var res = ChecksumEngine.VerifyAll(Current.Image, _project.Checksums);
@@ -642,6 +644,7 @@ public partial class MainWindow : Window
                     using var step = (_histories.TryGetValue(v, out var h) ? h : null)?.Begin("Correct checksums");
                     ChecksumEngine.FixAll(v.Image, _project.Checksums);
                 }
+            else if (_settings.AutoChecksum) CorrectAllVersionsWithReaders();
             ProjectFile.Save(_project, path);
             _path = path;
             _dirty = false;
@@ -673,9 +676,19 @@ public partial class MainWindow : Window
                 using (History?.Begin("Correct checksums")) n = ChecksumEngine.FixAll(Current.Image, _project.Checksums);
                 if (n > 0) OnEdited();
             }
-            else if (_project.Checksums.Count == 0 &&
-                     MessageBox.Show(this, "No checksums are defined for this project. The exported file may be rejected by the ECU.\n\nExport anyway?",
-                         "Export", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes) return;
+            else if (_project.Checksums.Count == 0)
+            {
+                // the readers (EDC16, MED17/EDC17, EDC15P, ME7, generic) know the file even when the project defines nothing
+                int n = _settings.AutoChecksum ? CorrectWithReaders(Current) : ChecksumAuto.Inspect(Current.Image, _project.Original.Image).HasReader ? 0 : -1;
+                if (n > 0) { OnEdited(); StatusText.Text = $"{n} checksum(s) corrected before export."; }
+                if (n < 0 && MessageBox.Show(this, "No checksum reader recognises this file and the project defines no checksums. The exported file may be rejected by the ECU.\n\nExport anyway?",
+                        "Export", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes) return;
+                var still = ChecksumAuto.Inspect(Current.Image, _project.Original.Image);
+                if (still.HasReader && still.Invalid > 0 &&
+                    MessageBox.Show(this, $"{still.Invalid} of {still.Structures} {still.Name} checksum(s) do not hold in this version" +
+                                          (_settings.AutoChecksum ? " even after correction" : " (automatic correction is off)") +
+                                          ".\n\nExport anyway?", "Export", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes) return;
+            }
         }
         int filter = _project.SourceFormat switch { FirmwareFormat.IntelHex => 2, FirmwareFormat.SRecord => 3, _ => 1 };
         string ext = filter switch { 2 => ".hex", 3 => ".s19", _ => ".bin" };
@@ -2263,6 +2276,7 @@ public partial class MainWindow : Window
     {
         if (_project == null || Current == null) return;
         if (CurrentIsOriginal) { StatusText.Text = "The original is not modified."; return; }
+        if (_project.Checksums.Count == 0) { CorrectCurrentWithReaders(); return; }
         try
         {
             int n;

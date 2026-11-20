@@ -30,10 +30,13 @@ public sealed class ChecksumWindow : Window
         _original = original;
         _presets = presets;
         Title = "Checksums";
-        Width = 980;
-        Height = 420;
+        Width = 940;
+        Height = 560;
+        MinWidth = 640;
+        MinHeight = 420;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
         ShowInTaskbar = false;
+        SetResourceReference(BackgroundProperty, "Canvas");
 
         var view = new GridView();
         foreach (var (h, p, w) in new[] { ("Name", "Name", 140), ("Algorithm", "Algorithm", 110), ("Ranges", "Ranges", 220), ("Stored at", "Store", 90), ("Stored", "Stored", 90), ("Calculated", "Calculated", 90) })
@@ -47,41 +50,172 @@ public sealed class ChecksumWindow : Window
         _list.ItemsSource = _rows;
         _list.MouseDoubleClick += (_, _) => Edit();
 
-        var bar = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(10) };
-        Button B(string text, RoutedEventHandler h)
+        // ---- 1. what the file's own reader says: the answer most reads need ----
+        var banner = Card(new Thickness(16, 16, 16, 0));
+        var bannerDock = new DockPanel();
+        var check = new Button { Style = (Style)Application.Current.Resources["PrimaryButton"], Padding = new Thickness(16, 7, 16, 7), VerticalAlignment = VerticalAlignment.Center,
+            Content = IconText("", "Check && correct this file…"),
+            ToolTip = "Read whatever checksum layout this file declares - EDC16, EDC15P, MED17/EDC17, ME7 or a generic table - and correct it" };
+        check.Click += (_, _) => CheckFile();
+        DockPanel.SetDock(check, Dock.Right);
+        bannerDock.Children.Add(check);
+        _bannerPill.Child = _bannerPillText;
+        _bannerPill.CornerRadius = new CornerRadius(10);
+        _bannerPill.Padding = new Thickness(10, 2, 10, 2);
+        _bannerPill.HorizontalAlignment = HorizontalAlignment.Left;
+        _bannerPill.Margin = new Thickness(0, 0, 0, 6);
+        _bannerPillText.FontWeight = FontWeights.SemiBold;
+        _bannerPillText.FontSize = 12;
+        _bannerTitle.FontSize = 17;
+        _bannerTitle.FontWeight = FontWeights.SemiBold;
+        _bannerTitle.SetResourceReference(TextBlock.ForegroundProperty, "Ink");
+        _bannerSub.TextWrapping = TextWrapping.Wrap;
+        _bannerSub.Margin = new Thickness(0, 4, 16, 0);
+        _bannerSub.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
+        var bannerText = new StackPanel();
+        bannerText.Children.Add(_bannerPill);
+        bannerText.Children.Add(_bannerTitle);
+        bannerText.Children.Add(_bannerSub);
+        bannerDock.Children.Add(bannerText);
+        banner.Child = bannerDock;
+
+        // ---- 2. the project's own blocks, for an ECU no reader knows ----
+        var blocksCard = Card(new Thickness(16, 12, 16, 0));
+        blocksCard.Padding = new Thickness(0);
+        var blocksDock = new DockPanel();
+        var head = new DockPanel { Margin = new Thickness(16, 10, 10, 8) };
+        var tools = new StackPanel { Orientation = Orientation.Horizontal };
+        DockPanel.SetDock(tools, Dock.Right);
+        Button T(string glyph, string text, string tip, Action a)
         {
-            var b = new Button { Content = text, Padding = new Thickness(12, 3, 12, 3), Margin = new Thickness(0, 0, 8, 0) };
-            b.Click += h;
-            bar.Children.Add(b);
+            var b = new Button { Style = (Style)Application.Current.Resources["ToolButton"], Content = IconText(glyph, text), ToolTip = tip };
+            b.Click += (_, _) => a();
+            tools.Children.Add(b);
             return b;
         }
-        B("Add…", (_, _) => Add());
-        B("Edit…", (_, _) => Edit());
-        B("Remove", (_, _) => Remove());
-        B("Correct all", (_, _) => Fix());
-        bar.Children.Add(new Separator { Width = 1, Margin = new Thickness(4, 0, 12, 0) });
-        B("Check this file…", (_, _) => CheckFile()).ToolTip =
-            "Read whatever checksum layout this file declares - EDC16, EDC15P, MED17/EDC17, ME7 or a generic table - and correct it";
-        B("Read from ROM…", (_, _) => ReadFromRom()).ToolTip = "Build the layout from the checksum tables inside a Bosch ME7 ROM";
-        B("Import layout…", (_, _) => ImportLayout()).ToolTip = "Load a TuneForge layout (.tfchk) or an ME7Sum .ini for this ECU";
-        B("Save layout…", (_, _) => SaveLayout()).ToolTip = "Write these blocks as a reusable .tfchk layout";
-        B("Apply preset…", (_, _) => ApplyPreset());
-        B("Save as preset…", (_, _) => SavePreset());
-        B("Close", (_, _) => Close());
+        T("", "Add", "Add a checksum block", Add);
+        T("", "Edit", "Edit the selected block (or double-click it)", Edit);
+        T("", "Remove", "Remove the selected block", Remove);
+        tools.Children.Add(new System.Windows.Shapes.Rectangle { Width = 1, Margin = new Thickness(6, 4, 6, 4), Fill = (Brush)Application.Current.Resources["Line"] });
+        T("", "Correct all", "Correct every block in list order", Fix);
+        var more = new Button { Style = (Style)Application.Current.Resources["ToolButton"], Content = IconText("", "Layouts & presets"), ToolTip = "Read, import, save and reuse checksum layouts" };
+        var menu = new ContextMenu();
+        void M(string text, string tip, Action a)
+        {
+            var mi = new MenuItem { Header = text, ToolTip = tip };
+            mi.Click += (_, _) => a();
+            menu.Items.Add(mi);
+        }
+        M("Read from ROM (Bosch ME7)…", "Build the layout from the checksum tables inside a Bosch ME7 ROM", ReadFromRom);
+        M("Import layout (.tfchk, ME7Sum .ini)…", "Load a TuneForge layout or an ME7Sum .ini for this ECU", ImportLayout);
+        M("Save layout…", "Write these blocks as a reusable .tfchk layout", SaveLayout);
+        menu.Items.Add(new Separator());
+        M("Apply preset…", "Use a checksum preset saved earlier", ApplyPreset);
+        M("Save as preset…", "Keep these blocks as a preset for other projects", SavePreset);
+        more.Click += (_, _) => { menu.PlacementTarget = more; menu.Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom; menu.IsOpen = true; };
+        tools.Children.Add(more);
+        head.Children.Add(tools);
+        var title = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+        title.Children.Add(new TextBlock { Text = "PROJECT CHECKSUM BLOCKS", Style = (Style)Application.Current.Resources["PanelHeader"], Margin = new Thickness(0) });
+        _blocksSummary.Margin = new Thickness(0, 2, 0, 0);
+        _blocksSummary.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
+        title.Children.Add(_blocksSummary);
+        head.Children.Add(title);
+        DockPanel.SetDock(head, Dock.Top);
+        blocksDock.Children.Add(head);
+        var line = new Border { Height = 1 };
+        line.SetResourceReference(Border.BackgroundProperty, "Line");
+        DockPanel.SetDock(line, Dock.Top);
+        blocksDock.Children.Add(line);
+        var listHost = new Grid();
+        _empty.Text = "No blocks of its own. Most reads do not need any: \"Check & correct this file\" uses the reader for its ECU. " +
+                      "Add blocks only for an ECU no reader knows, or load a layout from Layouts & presets.";
+        _empty.Style = (Style)Application.Current.Resources["EmptyState"];
+        _empty.MaxWidth = 460;
+        Panel.SetZIndex(_empty, 1);
+        listHost.Children.Add(_list);
+        listHost.Children.Add(_empty);
+        blocksDock.Children.Add(listHost);
+        blocksCard.Child = blocksDock;
 
-        var dock = new DockPanel();
-        DockPanel.SetDock(bar, Dock.Bottom);
-        dock.Children.Add(bar);
-        dock.Children.Add(new TextBlock
+        // ---- 3. footer ----
+        var footer = new DockPanel { Margin = new Thickness(16, 10, 16, 14) };
+        var close = new Button { Content = "Close", Padding = new Thickness(18, 5, 18, 5), IsCancel = true };
+        close.Click += (_, _) => Close();
+        DockPanel.SetDock(close, Dock.Right);
+        footer.Children.Add(close);
+        var note = new TextBlock
         {
             Text = "Blocks are corrected in list order, so a checksum covering another checksum's stored value must come after it.",
-            Margin = new Thickness(10, 8, 10, 4),
-            Foreground = Theme.InkSoft,
-        });
-        DockPanel.SetDock(dock.Children[1], Dock.Top);
-        dock.Children.Add(_list);
+            VerticalAlignment = VerticalAlignment.Center,
+            TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(0, 0, 16, 0),
+        };
+        note.SetResourceReference(TextBlock.ForegroundProperty, "Faint");
+        footer.Children.Add(note);
+
+        var dock = new DockPanel();
+        DockPanel.SetDock(banner, Dock.Top);
+        DockPanel.SetDock(footer, Dock.Bottom);
+        dock.Children.Add(banner);
+        dock.Children.Add(footer);
+        dock.Children.Add(blocksCard);
         Content = dock;
         Reload();
+    }
+
+    private readonly Border _bannerPill = new();
+    private readonly TextBlock _bannerPillText = new();
+    private readonly TextBlock _bannerTitle = new();
+    private readonly TextBlock _bannerSub = new();
+    private readonly TextBlock _blocksSummary = new();
+    private readonly TextBlock _empty = new();
+
+    private static Border Card(Thickness margin)
+    {
+        var b = new Border { CornerRadius = new CornerRadius(10), BorderThickness = new Thickness(1), Padding = new Thickness(18, 14, 18, 14), Margin = margin };
+        b.SetResourceReference(Border.BackgroundProperty, "Chrome");
+        b.SetResourceReference(Border.BorderBrushProperty, "Line");
+        return b;
+    }
+
+    private static StackPanel IconText(string glyph, string text)
+    {
+        var sp = new StackPanel { Orientation = Orientation.Horizontal };
+        sp.Children.Add(new TextBlock { Text = glyph, FontFamily = (FontFamily)Application.Current.Resources["Icons"], VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 7, 0) });
+        sp.Children.Add(new TextBlock { Text = text.Replace("&&", "&"), VerticalAlignment = VerticalAlignment.Center });
+        return sp;
+    }
+
+    /// <summary>The banner: what the reader that recognises this version says, read fresh after every change.</summary>
+    private void UpdateBanner()
+    {
+        var v = ChecksumAuto.Inspect(_image, _original);
+        BadgeKind kind;
+        if (!v.HasReader)
+        {
+            kind = BadgeKind.Warning;
+            _bannerPillText.Text = "no reader";
+            _bannerTitle.Text = "No checksum reader recognises this file";
+            _bannerSub.Text = _blocks.Count > 0
+                ? "The project's own blocks below are what save and export correct."
+                : "Tried EDC16, MED17/EDC17, EDC15P, ME7 and the generic detector. Define blocks below, or load a layout, for this ECU.";
+        }
+        else if (v.Invalid == 0)
+        {
+            kind = BadgeKind.Good;
+            _bannerPillText.Text = "verified";
+            _bannerTitle.Text = $"{v.Name} · {v.Structures} {v.Unit}, all hold";
+            _bannerSub.Text = "Nothing to correct. Save and export keep it that way when the file changes.";
+        }
+        else
+        {
+            kind = BadgeKind.Bad;
+            _bannerPillText.Text = $"{v.Invalid} wrong";
+            _bannerTitle.Text = $"{v.Name} · {v.Invalid} of {v.Structures} {v.Unit} do not hold";
+            _bannerSub.Text = "Check & correct writes the right values (one undo step in the main window).";
+        }
+        (_bannerPill.Background, _bannerPillText.Foreground) = Theme.Badge(kind);
     }
 
     private void ReplaceOrAdd(List<ChecksumBlock> blocks, string what)
@@ -278,6 +412,10 @@ public sealed class ChecksumWindow : Window
                 _list.ToolTip = ex.Message;
             }
         }
+        _empty.Visibility = _rows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        int wrong = _rows.Count(r => r.Status != "OK");
+        _blocksSummary.Text = _rows.Count == 0 ? "None defined" : wrong == 0 ? $"{_rows.Count} block(s), all hold" : $"{_rows.Count} block(s), {wrong} wrong";
+        UpdateBanner();
     }
 
     private void Add()
