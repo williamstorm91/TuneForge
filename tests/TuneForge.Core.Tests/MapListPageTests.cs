@@ -96,4 +96,23 @@ public class MapListPageTests
         Assert.DoesNotContain("<script>", page);
         Assert.Contains("&lt;b&gt;KF&lt;/b&gt; &amp; co", page);
     }
+
+    [Fact]
+    public void ThePageSetupReachesThePrintedPage()
+    {
+        var project = new TuneForge.Core.Projects.Project { Name = "Print test" };
+        project.Versions.Add(new TuneForge.Core.Projects.ProjectVersion { Name = "Original", Image = new BinaryImage(new byte[0x100]) });
+
+        string html = MapListPage.Build(project, null, new MapListPage.Options
+        {
+            Paper = "Letter", Landscape = true, MarginMm = 22.5, FontPt = 9,
+        });
+
+        Assert.Contains("@page{size:Letter landscape;margin:22.5mm}", html);
+        Assert.Contains("font:9pt", html);
+
+        string a4 = MapListPage.Build(project);
+        Assert.Contains("@page{size:A4;margin:14mm}", a4);
+        Assert.Contains("font:11pt", a4);
+    }
 }

@@ -14,14 +14,32 @@ namespace TuneForge.Core.Compare;
 /// </summary>
 public static class MapListPage
 {
-    public static string Build(Project project, ProjectVersion? against = null)
+    /// <summary>How the page is laid out when it is printed: paper, orientation, margins and type size.</summary>
+    public sealed class Options
     {
+        /// <summary>A4, A5, Letter or Legal - whatever the CSS <c>@page size</c> understands.</summary>
+        public string Paper { get; set; } = "A4";
+        public bool Landscape { get; set; }
+        public double MarginMm { get; set; } = 14;
+        /// <summary>Body type in points; the table shrinks or grows with it.</summary>
+        public double FontPt { get; set; } = 11;
+
+        public string Css() =>
+            $"@page{{size:{Paper}{(Landscape ? " landscape" : "")};margin:{MarginMm.ToString("0.#", System.Globalization.CultureInfo.InvariantCulture)}mm}}";
+
+        public string Summary() =>
+            $"{Paper}{(Landscape ? " landscape" : " portrait")}, {MarginMm.ToString("0.#", System.Globalization.CultureInfo.InvariantCulture)} mm margins, {FontPt.ToString("0.#", System.Globalization.CultureInfo.InvariantCulture)} pt";
+    }
+
+    public static string Build(Project project, ProjectVersion? against = null, Options? options = null)
+    {
+        options ??= new Options();
         var sb = new StringBuilder();
         static string E(string s) => s.Replace("&", "&amp;").Replace("<", "&lt;").Replace(">", "&gt;");
 
         sb.Append("<!doctype html><meta charset=\"utf-8\"><title>").Append(E(project.Name)).Append(" — map list</title>");
         sb.Append("<style>")
-          .Append("body{font:11px/1.45 -apple-system,Segoe UI,Roboto,sans-serif;margin:18px;color:#111}")
+          .Append($"body{{font:{options.FontPt.ToString("0.#", System.Globalization.CultureInfo.InvariantCulture)}pt/1.45 -apple-system,Segoe UI,Roboto,sans-serif;margin:18px;color:#111}}")
           .Append("h1{font-size:18px;margin:0 0 4px}h2{font-size:12px;margin:16px 0 4px;page-break-after:avoid}")
           .Append(".meta{color:#555;margin-bottom:10px}")
           .Append("table{border-collapse:collapse;width:100%}")
@@ -31,7 +49,7 @@ public static class MapListPage
           .Append(".m{font-family:ui-monospace,Consolas,monospace;font-size:10px}")
           .Append(".changed{font-weight:600}")
           .Append("tr{page-break-inside:avoid}")
-          .Append("@media print{@page{margin:14mm}}")
+          .Append("@media print{").Append(options.Css()).Append("}")
           .Append("</style>");
 
         sb.Append("<h1>").Append(E(project.Name)).Append("</h1>");

@@ -1101,12 +1101,15 @@ public partial class MainWindow : Window
             MessageBox.Show(this, "This project has no map definitions to print.", "Print", MessageBoxButton.OK, MessageBoxImage.Information);
             return;
         }
+        var setup = new Dialogs.PrintOptionsWindow(_project.Maps.Count) { Owner = this };
+        if (setup.ShowDialog() != true) return;
+
         string path = Path.Combine(Path.GetTempPath(), SafeName(_project.Name) + "-maps.html");
         try
         {
-            File.WriteAllText(path, MapListPage.Build(_project), System.Text.Encoding.UTF8);
+            File.WriteAllText(path, MapListPage.Build(_project, null, setup.Options), System.Text.Encoding.UTF8);
             System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(path) { UseShellExecute = true });
-            StatusText.Text = $"Print-ready map list opened ({_project.Maps.Count} maps) — use the browser's Print.";
+            StatusText.Text = $"Print-ready map list opened ({_project.Maps.Count} maps, {setup.Options.Summary()}) — use the browser's Print.";
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
         {
