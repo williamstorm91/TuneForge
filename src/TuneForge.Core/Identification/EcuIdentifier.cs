@@ -60,6 +60,43 @@ public static class EcuIdentifier
     ];
 
     /// <summary>
+    /// Three-letter Marelli tokens occur by chance in dense map data ("XXURMJD@", "TZpWMM8"), which tagged hundreds of
+    /// unrelated 32 KB EPROMs in the reference corpus as Marelli. They only count where they start a word and are
+    /// followed by a variant code: MJD6F3, MJD 6JF, IAW 16F, iaw1af, IAW59F - a digit after MJD/IAW, a letter after MM8.
+    /// </summary>
+    private static readonly HashSet<string> ShortMarelliTokens = ["MJD", "IAW", "MM8"];
+
+    private static bool VariantShaped(string s, string token)
+    {
+        for (int at = s.IndexOf(token, StringComparison.OrdinalIgnoreCase); at >= 0;
+             at = s.IndexOf(token, at + 1, StringComparison.OrdinalIgnoreCase))
+        {
+            if (at > 0 && char.IsLetter(s[at - 1])) continue;
+            int next = at + token.Length;
+            if (next < s.Length && s[next] == ' ') next++;
+            if (next >= s.Length) continue;
+            if (token == "MM8" ? char.IsLetter(s[next]) : char.IsDigit(s[next])) return true;
+        }
+        return false;
+    }
+
+    /// <summary>Offset of a Marelli software header (AA 55 CC 33 followed by 0x50 0x9n), or -1.</summary>
+    private static int FindMarelliHeader(ReadOnlySpan<byte> data)
+    {
+        ReadOnlySpan<byte> marker = [0xAA, 0x55, 0xCC, 0x33];
+        int from = 0;
+        while (from < data.Length)
+        {
+            int i = data[from..].IndexOf(marker);
+            if (i < 0) return -1;
+            int at = from + i;
+            if (at + 6 <= data.Length && data[at + 4] == 0x50 && (data[at + 5] & 0xF0) == 0x90) return at;
+            from = at + 1;
+        }
+        return -1;
+    }
+
+    /// <summary>
     /// Finds part numbers in a string. A regex with word boundaries cannot do this job: the reference ROM stores
     /// "0261206795" glued to ten zeros ("02612067950000000000"), and there is no boundary between two digits, so the
     /// number would be missed. This scans maximal alphanumeric runs and tests ten-character windows against the shapes
@@ -146,8 +183,11 @@ public static class EcuIdentifier
         // merely appears in the bytes (which can happen by chance in dense data).
         foreach (var (token, maker, fam) in Families.OrderByDescending(f => f.Token.Length))
         {
-            bool inString = strings.Any(s => s.Contains(token, StringComparison.OrdinalIgnoreCase));
-            bool inBytes = !inString && FindAscii(data, token) >= 0;
+            bool strict = ShortMarelliTokens.Contains(token);
+            bool inString = strict
+                ? strings.Any(s => VariantShaped(s, token))
+                : strings.Any(s => s.Contains(token, StringComparison.OrdinalIgnoreCase));
+            bool inBytes = !strict && !inString && FindAscii(data, token) >= 0;
             if (!inString && !inBytes) continue;
             manufacturer = maker;
             family = fam;
@@ -156,6 +196,15 @@ public static class EcuIdentifier
                 ? $"type token \"{token}\" in a printable string"
                 : $"type token \"{token}\" in the raw bytes only");
             break;
+        }
+
+        // Magneti Marelli software header: AA 55 CC 33 then "509x" BCD identification. Present on IAW and MJD images
+        // whether or not a readable type string survives, so it names the manufacturer on its own.
+        if (manufacturer.Length == 0 && FindMarelliHeader(data) is int header and >= 0)
+        {
+            manufacturer = "Magneti Marelli";
+            confidence = 60;
+            evidence.Add($"Marelli software header (AA55CC33 509x) at 0x{header:X}");
         }
 
         // Part numbers: report every distinct shape, longest first, and keep the count out of the confidence.

@@ -71,15 +71,19 @@ public partial class MainWindow
     /// </summary>
     private (string Name, bool FromLayout) EcuName()
     {
-        if (_identity?.Identity is { } id && (id.Family.Length > 0 || id.Manufacturer.Length > 0)) return (id.Summary, false);
-        return _verdict?.Engine switch
+        var id = _identity?.Identity;
+        if (id is { Family.Length: > 0 }) return (id.Summary, false);
+        var fromLayout = _verdict?.Engine switch
         {
-            "edc16" => ("Bosch EDC16", true),
-            "medc17" => ("Bosch MED17/EDC17", true),
-            "edc15" => ("Bosch EDC15P", true),
-            "me7" => ("Bosch ME7", true),
-            _ => ("", false),
+            "edc16" => "Bosch EDC16",
+            "medc17" => "Bosch MED17/EDC17",
+            "edc15" => "Bosch EDC15P",
+            "me7" => "Bosch ME7",
+            "marelli" => "Magneti " + _verdict.Name, // "Magneti Marelli IAW 16F"
+            _ => "",
         };
+        if (fromLayout.Length > 0) return (fromLayout, true);
+        return id is { Manufacturer.Length: > 0 } ? (id.Manufacturer, false) : ("", false);
     }
 
     private void ShowVerdict()
@@ -109,7 +113,7 @@ public partial class MainWindow
             string.Join("  ·  ", new[]
             {
                 SizeText(_project.Original.Image.Length),
-                known ? $"confidence {id.Confidence} %" : fromLayout ? "recognised by its checksum layout" : "no known identification string in the file",
+                fromLayout ? "recognised by its checksum layout" : known ? $"confidence {id.Confidence} %" : "no known identification string in the file",
                 id.PartNumbers.Count > 0 ? string.Join(", ", id.PartNumbers.Take(3)) : "",
             }.Where(s => s.Length > 0));
         OvSoftware.Text = id is { Software.Count: > 0 } ? string.Join("   ", id.Software.Take(2)) : "";

@@ -43,11 +43,41 @@ public class IdentificationTests
     [InlineData("MS43 M54B30", "Siemens/Continental", "MS43")]
     [InlineData("MED17.8.33", "Bosch", "MED17.8")]
     [InlineData("MJD 6JF", "Magneti Marelli", "MJD")]
+    [InlineData("MJD6F3HW03P    ", "Magneti Marelli", "MJD")]
+    [InlineData("s2 310795 iaw1af0", "Magneti Marelli", "IAW")]
+    [InlineData("55181132   IAW59FHW303", "Magneti Marelli", "IAW")]
     public void KnownTypeTokensAreRecognised(string text, string manufacturer, string family)
     {
         var id = EcuIdentifier.Identify(Rom(text));
         Assert.Equal(manufacturer, id.Manufacturer);
         Assert.Equal(family, id.Family);
+    }
+
+    /// <summary>Map data from real 32 KB EPROMs that the old rule tagged as Marelli: letters, not a type code.</summary>
+    [Theory]
+    [InlineData("XXURMJD@:4-")]
+    [InlineData("LHB?;:8=KSSRMJD?;:9=KSSPJEA>;87=")]
+    [InlineData("TZpWMM8")]
+    [InlineData("..+(..++>>2/MM84")]
+    [InlineData("~siaWMB????")]
+    [InlineData("tqlf|rniawoke\\tpfXRnU<<")]
+    public void MarelliLettersInsideMapDataAreNotAType(string text)
+    {
+        var id = EcuIdentifier.Identify(Rom(text));
+        Assert.NotEqual("Magneti Marelli", id.Manufacturer);
+        Assert.Equal("", id.Family);
+    }
+
+    [Fact]
+    public void TheMarelliSoftwareHeaderNamesTheManufacturer()
+    {
+        var rom = Rom("no type string here");
+        rom.WriteBytes(0x2000, [0xFF, 0xFF, 0xFF, 0xFF, 0xAA, 0x55, 0xCC, 0x33, 0x50, 0x96, 0x02, 0x54, 0x01, 0x11, 0x95, 0x02, 0x01, 0xAA]);
+
+        var id = EcuIdentifier.Identify(rom);
+
+        Assert.Equal("Magneti Marelli", id.Manufacturer);
+        Assert.Contains(id.Evidence, e => e.Contains("AA55CC33"));
     }
 
     [Fact]

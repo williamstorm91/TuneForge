@@ -3,7 +3,7 @@ using TuneForge.Core.Binary;
 namespace TuneForge.Core.Checksums;
 
 /// <summary>What the first checksum reader that recognises an image says about it.</summary>
-/// <param name="Engine">Stable id: edc16, medc17, edc15, me7, generic, or none.</param>
+/// <param name="Engine">Stable id: edc16, medc17, edc15, marelli, me7, generic, or none.</param>
 /// <param name="Name">What to show a user: "EDC16", "MED17/EDC17", "EDC15P v4.1 (classic)", "ME7", "Generic".</param>
 /// <param name="Structures">How many checksum structures the reader can check.</param>
 /// <param name="Invalid">How many of them do not hold.</param>
@@ -27,7 +27,7 @@ public sealed record ChecksumVerdict(string Engine, string Name, int Structures,
 
 /// <summary>
 /// One place that asks every checksum reader this build has, in a fixed order – EDC16 regions, MED17/EDC17 block
-/// tables, EDC15P v4.1 regions, an ME7 layout read out of the ROM, then the generic detector – and lets the first one
+/// tables, EDC15P v4.1 regions, Magneti Marelli IAW headers, an ME7 layout read out of the ROM, then the generic detector – and lets the first one
 /// that recognises the image answer. The coverage sweep, the main window's checksum badge, "Correct checksums now",
 /// save and export all go through here, so they cannot disagree about a file.
 /// </summary>
@@ -58,6 +58,12 @@ public static class ChecksumAuto
                 return new("edc15", edc15.Variant, edc15.CheckableCount, edc15.CheckableCount - edc15.VerifiedCount,
                     edc15.Regions.Where(r => !r.Empty)
                         .Select(r => $"{r.Range}  {(r.Valid ? "OK" : $"stored 0x{r.Stored:X8}, should be 0x{r.Calculated:X8}")}").ToList());
+
+            var marelli = MarelliScanner.Scan(image.Span);
+            if (marelli.Checksums.Count > 0)
+                return new("marelli", "Marelli " + marelli.Layout, marelli.Checksums.Count, marelli.Checksums.Count - marelli.VerifiedCount,
+                    marelli.Checksums.Select(c => $"{c.Range} {(c.Words ? "word" : "byte")} sum at 0x{c.StoreOffset:X}  " +
+                                                  (c.Valid ? "OK" : $"stored 0x{c.Stored:X4}, should be 0x{c.Calculated:X4}")).ToList());
 
             if (TryMe7(image) is { } me7)
             {
@@ -99,6 +105,9 @@ public static class ChecksumAuto
                 break;
             case "edc15":
                 Edc15Scanner.Fix(image, Edc15Scanner.Scan(image.Span).Regions);
+                break;
+            case "marelli":
+                MarelliScanner.Fix(image, MarelliScanner.Scan(image.Span).Checksums);
                 break;
             case "me7":
                 if (TryMe7(image) is { } me7) ChecksumEngine.FixAll(image, me7.Blocks);
