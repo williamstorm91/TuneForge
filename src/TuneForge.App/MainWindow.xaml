@@ -42,7 +42,7 @@
         <CommandBinding Command="{x:Static NavigationCommands.DecreaseZoom}" Executed="ZoomOut_Click" />
     </Window.CommandBindings>
 
-    <Grid>
+    <Grid Selector.SelectionChanged="Chrome_StateChanged" ButtonBase.Click="Chrome_StateChanged" MenuItem.Click="Chrome_StateChanged" Loaded="Chrome_StateChanged">
     <DockPanel>
         <Menu DockPanel.Dock="Top" Background="{DynamicResource Chrome}" Padding="4,2">
             <MenuItem Header="_Project">
@@ -285,8 +285,14 @@
             </DockPanel>
         </Border>
 
-        <Border DockPanel.Dock="Top" Background="{DynamicResource Subtle}" BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,1" Padding="6,3">
-            <StackPanel Orientation="Horizontal" x:Name="DisplayStrip">
+        <!-- Context strip: hexdump settings on the hexdump, map tools on a map, a hint elsewhere -->
+        <Border DockPanel.Dock="Top" Background="{DynamicResource Subtle}" BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,1" Padding="6,3" MinHeight="36">
+            <Grid x:Name="DisplayStrip">
+            <StackPanel x:Name="StripHint" Orientation="Horizontal" VerticalAlignment="Center" Margin="6,0">
+                <TextBlock FontFamily="{StaticResource Icons}" Text="&#xE946;" VerticalAlignment="Center" Foreground="{DynamicResource Faint}" Margin="0,0,8,0" />
+                <TextBlock x:Name="StripHintText" Text="Open a map from the list, or the hexdump, to see its tools here." VerticalAlignment="Center" Foreground="{DynamicResource Faint}" />
+            </StackPanel>
+            <StackPanel x:Name="HexGroup" Orientation="Horizontal" Visibility="Collapsed">
                 <TextBlock Text="Data" VerticalAlignment="Center" Foreground="{DynamicResource Muted}" Margin="4,0,6,0" />
                 <ComboBox x:Name="ElemBox" Padding="6,2,2,2" MinWidth="0" Width="78" SelectedIndex="0" SelectionChanged="DisplayOptions_Changed" ToolTip="Element size in hexdump and 2D graph">
                     <ComboBoxItem Content="8 bit" />
@@ -313,22 +319,40 @@
                 <Rectangle Width="1" Fill="{DynamicResource Line}" Margin="10,2" />
                 <Button Style="{StaticResource ToolButton}" Click="ZoomOut_Click" ToolTip="Smaller font (Ctrl+wheel)"><TextBlock FontFamily="{StaticResource Icons}" Text="&#xE71F;" /></Button>
                 <Button Style="{StaticResource ToolButton}" Click="ZoomIn_Click" ToolTip="Larger font (Ctrl+wheel)"><TextBlock FontFamily="{StaticResource Icons}" Text="&#xE8A3;" /></Button>
-                <Rectangle Width="1" Fill="{DynamicResource Line}" Margin="10,2" />
-                <TextBlock Text="Map" VerticalAlignment="Center" Foreground="{DynamicResource Muted}" Margin="0,0,6,0" />
-                <Button Style="{StaticResource ToolButton}" Click="ViewMode_Click" Tag="0" ToolTip="Text (F6)"><TextBlock Text="Text" /></Button>
-                <Button Style="{StaticResource ToolButton}" Click="ViewMode_Click" Tag="1" ToolTip="2D (F7)"><TextBlock Text="2D" /></Button>
-                <Button Style="{StaticResource ToolButton}" Click="ViewMode_Click" Tag="2" ToolTip="3D (F8)"><TextBlock Text="3D" /></Button>
-                <Button Style="{StaticResource ToolButton}" Click="ViewMode_Click" Tag="4" ToolTip="Text + 3D (F10)"><TextBlock Text="Text+3D" /></Button>
-                <Rectangle Width="1" Fill="{DynamicResource Line}" Margin="6,2" />
-                <Button Style="{StaticResource ToolButton}" Click="DisplayMode_Click" Tag="0" ToolTip="Show values"><TextBlock Text="Values" /></Button>
-                <Button Style="{StaticResource ToolButton}" Click="DisplayMode_Click" Tag="1" ToolTip="Show difference to comparison"><TextBlock Text="Δ" FontWeight="Bold" /></Button>
-                <Button Style="{StaticResource ToolButton}" Click="DisplayMode_Click" Tag="2" ToolTip="Show difference in percent"><TextBlock Text="Δ%" FontWeight="Bold" /></Button>
-                <Rectangle Width="1" Fill="{DynamicResource Line}" Margin="6,2" />
-                <Button Style="{StaticResource ToolButton}" Click="SelInterpolate_Click" ToolTip="Interpolate selection (Ctrl+I)"><TextBlock Text="Interpolate" /></Button>
-                <Button Style="{StaticResource ToolButton}" Click="SelSmooth_Click" ToolTip="Smooth selection (Ctrl+M)"><TextBlock Text="Smooth" /></Button>
-                <Button Style="{StaticResource ToolButton}" Click="SelCopyCmp_Click" ToolTip="Copy selection from comparison (Ctrl+R)"><TextBlock Text="From comparison" /></Button>
+            </StackPanel>
+            <StackPanel x:Name="MapGroup" Orientation="Horizontal" Visibility="Collapsed">
+                <TextBlock Text="View" VerticalAlignment="Center" Foreground="{DynamicResource Muted}" Margin="4,0,6,0" />
+                <Border Style="{StaticResource Segment}">
+                    <StackPanel Orientation="Horizontal">
+                        <ToggleButton x:Name="ViewBtn0" Style="{StaticResource SegmentButton}" Click="ViewMode_Click" Tag="0" Content="Text" ToolTip="Table only (F6)" />
+                        <ToggleButton x:Name="ViewBtn1" Style="{StaticResource SegmentButton}" Click="ViewMode_Click" Tag="1" Content="2D" ToolTip="2D lines (F7)" />
+                        <ToggleButton x:Name="ViewBtn2" Style="{StaticResource SegmentButton}" Click="ViewMode_Click" Tag="2" Content="3D" ToolTip="3D surface (F8)" />
+                        <ToggleButton x:Name="ViewBtn3" Style="{StaticResource SegmentButton}" Click="ViewMode_Click" Tag="3" Content="Text + 2D" ToolTip="Table with 2D lines (F9)" />
+                        <ToggleButton x:Name="ViewBtn4" Style="{StaticResource SegmentButton}" Click="ViewMode_Click" Tag="4" Content="Text + 3D" ToolTip="Table with 3D surface (F10)" />
+                    </StackPanel>
+                </Border>
+                <TextBlock Text="Show" VerticalAlignment="Center" Foreground="{DynamicResource Muted}" Margin="14,0,6,0" />
+                <Border Style="{StaticResource Segment}">
+                    <StackPanel Orientation="Horizontal">
+                        <ToggleButton x:Name="ShowBtn0" Style="{StaticResource SegmentButton}" Click="DisplayMode_Click" Tag="0" Content="Values" ToolTip="This version's values" />
+                        <ToggleButton x:Name="ShowBtn1" Style="{StaticResource SegmentButton}" Click="DisplayMode_Click" Tag="1" ToolTip="Difference to the comparison version"><TextBlock Text="Δ" FontWeight="Bold" /></ToggleButton>
+                        <ToggleButton x:Name="ShowBtn2" Style="{StaticResource SegmentButton}" Click="DisplayMode_Click" Tag="2" ToolTip="Difference in percent"><TextBlock Text="Δ%" FontWeight="Bold" /></ToggleButton>
+                        <ToggleButton x:Name="ShowBtn3" Style="{StaticResource SegmentButton}" Click="DisplayMode_Click" Tag="3" Content="Comparison" ToolTip="The comparison version's values" />
+                    </StackPanel>
+                </Border>
+                <Rectangle Width="1" Fill="{DynamicResource Line}" Margin="12,4" />
+                <Button Style="{StaticResource ToolButton}" Click="SelInterpolate_Click" ToolTip="Interpolate selection (Ctrl+I)">
+                    <StackPanel Orientation="Horizontal"><TextBlock FontFamily="{StaticResource Icons}" Text="&#xE9D2;" VerticalAlignment="Center" Margin="0,0,6,0" /><TextBlock Text="Interpolate" /></StackPanel>
+                </Button>
+                <Button Style="{StaticResource ToolButton}" Click="SelSmooth_Click" ToolTip="Smooth selection (Ctrl+M)">
+                    <StackPanel Orientation="Horizontal"><TextBlock FontFamily="{StaticResource Icons}" Text="&#xE9E9;" VerticalAlignment="Center" Margin="0,0,6,0" /><TextBlock Text="Smooth" /></StackPanel>
+                </Button>
+                <Button Style="{StaticResource ToolButton}" Click="SelCopyCmp_Click" ToolTip="Copy selection from comparison (Ctrl+R)">
+                    <StackPanel Orientation="Horizontal"><TextBlock FontFamily="{StaticResource Icons}" Text="&#xE8C8;" VerticalAlignment="Center" Margin="0,0,6,0" /><TextBlock Text="From comparison" /></StackPanel>
+                </Button>
                 <Button Style="{StaticResource ToolButton}" Click="ExportCsv_Click" ToolTip="Export map as CSV"><TextBlock FontFamily="{StaticResource Icons}" Text="&#xEDE1;" /></Button>
             </StackPanel>
+            </Grid>
         </Border>
 
         <StatusBar DockPanel.Dock="Bottom" Background="{DynamicResource Chrome}" BorderBrush="{DynamicResource Line}" BorderThickness="0,1,0,0">
@@ -359,9 +383,18 @@
             <TabControl x:Name="Sidebar" Grid.Column="0" Background="{DynamicResource Chrome}" BorderThickness="0" Padding="0">
                 <TabItem Header="Maps">
                     <DockPanel>
-                        <TextBox x:Name="SearchBox" DockPanel.Dock="Top" Margin="8,8,8,4" Padding="4,3" TextChanged="SearchBox_TextChanged" ToolTip="Filter by name, folder, description or address" />
-                        <CheckBox x:Name="ChangedOnly" DockPanel.Dock="Top" Margin="10,0,8,6" Content="Only maps that differ from the comparison" Click="ChangedOnly_Click" ToolTip="Show only maps whose cells changed against the comparison version or the original" />
-                        <ListView x:Name="MapList" SelectionMode="Extended" BorderThickness="0" MouseDoubleClick="MapList_MouseDoubleClick" SelectionChanged="MapList_SelectionChanged" KeyDown="MapList_KeyDown">
+                        <Grid DockPanel.Dock="Top" Margin="8,8,8,6">
+                            <TextBox x:Name="SearchBox" Padding="26,4,6,4" c:Ui.Hint="Filter maps — name, folder or address" TextChanged="SearchBox_TextChanged" ToolTip="Filter by name, folder, description or address" />
+                            <TextBlock FontFamily="{StaticResource Icons}" Text="&#xE71C;" FontSize="12" Foreground="{DynamicResource Faint}" VerticalAlignment="Center" Margin="9,0,0,0" IsHitTestVisible="False" />
+                        </Grid>
+                        <CheckBox x:Name="ChangedOnly" DockPanel.Dock="Top" Margin="10,0,8,8" Content="Only maps that differ from the comparison" Click="ChangedOnly_Click" ToolTip="Show only maps whose cells changed against the comparison version or the original" />
+                        <Grid>
+                        <TextBlock Style="{StaticResource EmptyState}" Panel.ZIndex="1" Text="No maps to show. Open a project, use Find maps, or import a map pack from Project › Export &amp; import.">
+                            <TextBlock.Visibility>
+                                <Binding Path="HasItems" ElementName="MapList" Converter="{StaticResource NotVisible}" />
+                            </TextBlock.Visibility>
+                        </TextBlock>
+                        <ListView x:Name="MapList" SelectionMode="Extended" BorderThickness="0" Background="Transparent" MouseDoubleClick="MapList_MouseDoubleClick" SelectionChanged="MapList_SelectionChanged" KeyDown="MapList_KeyDown">
                             <ListView.GroupStyle>
                                 <GroupStyle>
                                     <GroupStyle.HeaderTemplate>
@@ -390,6 +423,7 @@
                                 </GridView>
                             </ListView.View>
                         </ListView>
+                        </Grid>
                     </DockPanel>
                 </TabItem>
                 <TabItem Header="Versions">
@@ -409,7 +443,7 @@
                                 </GridView>
                             </ListView.View>
                             <ListView.ItemContainerStyle>
-                                <Style TargetType="ListViewItem"><Setter Property="ToolTip" Value="{Binding Comment}" /></Style>
+                                <Style TargetType="ListViewItem" BasedOn="{StaticResource {x:Type ListViewItem}}"><Setter Property="ToolTip" Value="{Binding Comment}" /></Style>
                             </ListView.ItemContainerStyle>
                         </ListView>
                     </DockPanel>
@@ -467,7 +501,7 @@
                 </TabItem>
             </TabControl>
 
-            <GridSplitter Grid.Column="1" Width="5" HorizontalAlignment="Stretch" Background="{DynamicResource Line}" />
+            <GridSplitter Grid.Column="1" Width="5" HorizontalAlignment="Stretch" Style="{StaticResource HairSplitter}" />
 
             <!-- Documents + changes -->
             <Grid Grid.Column="2">
@@ -476,23 +510,84 @@
                     <RowDefinition Height="5" />
                     <RowDefinition x:Name="ChangesRow" Height="170" />
                 </Grid.RowDefinitions>
-                <TabControl x:Name="Docs" Margin="4,4,4,0" BorderBrush="{DynamicResource Line}" SelectionChanged="Docs_SelectionChanged">
+                <TabControl x:Name="Docs" SelectionChanged="Docs_SelectionChanged">
                     <TabItem x:Name="StartTab" Header="Start">
                         <ScrollViewer VerticalScrollBarVisibility="Auto" Background="{DynamicResource Paper}">
-                            <StackPanel Margin="48,36" MaxWidth="760" HorizontalAlignment="Left">
-                                <TextBlock Text="TuneForge" FontSize="30" FontWeight="SemiBold" />
-                                <TextBlock Text="Open an original read to start, or continue a project." Foreground="{DynamicResource Muted}" Margin="0,4,0,22" FontSize="14" />
-                                <WrapPanel>
-                                    <Button Style="{StaticResource PrimaryButton}" Click="NewFromBinary_Click" Margin="0,0,10,0" Padding="18,10">
+                            <StackPanel Margin="48,40" MaxWidth="980" HorizontalAlignment="Left">
+                                <DockPanel>
+                                    <Border Width="52" Height="52" CornerRadius="12" Background="{DynamicResource Accent}" Margin="0,0,16,0" VerticalAlignment="Center">
+                                        <TextBlock FontFamily="{StaticResource Icons}" Text="&#xE9D9;" FontSize="26" Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                    </Border>
+                                    <StackPanel VerticalAlignment="Center">
+                                        <TextBlock Text="TuneForge" FontSize="28" FontWeight="SemiBold" Foreground="{DynamicResource Ink}" />
+                                        <TextBlock Text="Open an original read to start, or continue a project." Foreground="{DynamicResource Muted}" Margin="0,2,0,0" FontSize="14" />
+                                    </StackPanel>
+                                </DockPanel>
+                                <WrapPanel Margin="0,26,0,0">
+                                    <Button Style="{StaticResource PrimaryButton}" Click="NewFromBinary_Click" Margin="0,0,10,8" Padding="18,10">
                                         <StackPanel Orientation="Horizontal"><TextBlock FontFamily="{StaticResource Icons}" Text="&#xE8A5;" Margin="0,0,8,0" VerticalAlignment="Center" /><TextBlock Text="New project from binary" /></StackPanel>
                                     </Button>
-                                    <Button Click="Open_Click" Padding="18,9">
+                                    <Button Click="Open_Click" Padding="18,9" Margin="0,0,10,8">
                                         <StackPanel Orientation="Horizontal"><TextBlock FontFamily="{StaticResource Icons}" Text="&#xE838;" Margin="0,0,8,0" VerticalAlignment="Center" /><TextBlock Text="Open project" /></StackPanel>
                                     </Button>
+                                    <Button Click="ImportFolder_Click" Padding="18,9" Margin="0,0,10,8" ToolTip="Identify every ECU read in a folder and keep each one as its own project">
+                                        <StackPanel Orientation="Horizontal"><TextBlock FontFamily="{StaticResource Icons}" Text="&#xE8B7;" Margin="0,0,8,0" VerticalAlignment="Center" /><TextBlock Text="Import a folder of reads" /></StackPanel>
+                                    </Button>
                                 </WrapPanel>
-                                <TextBlock Text="RECENT" Style="{StaticResource PanelHeader}" Margin="0,28,0,6" />
-                                <ItemsControl x:Name="RecentList" />
-                                <TextBlock Text="Tip: drop a .bin or .tfp file anywhere on this window." Foreground="{DynamicResource Muted}" Margin="0,24,0,0" />
+
+                                <Grid Margin="0,26,0,0">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" MinWidth="320" />
+                                        <ColumnDefinition Width="28" />
+                                        <ColumnDefinition Width="300" />
+                                    </Grid.ColumnDefinitions>
+
+                                    <Border Grid.Column="0" Background="{DynamicResource Chrome}" BorderBrush="{DynamicResource Line}" BorderThickness="1" CornerRadius="10" Padding="10,8,10,12" VerticalAlignment="Top">
+                                        <StackPanel>
+                                            <TextBlock Text="RECENT PROJECTS" Style="{StaticResource PanelHeader}" Margin="6,4,6,6" />
+                                            <ItemsControl x:Name="RecentList" />
+                                        </StackPanel>
+                                    </Border>
+
+                                    <Border Grid.Column="2" Background="{DynamicResource Subtle}" BorderBrush="{DynamicResource Line}" BorderThickness="1" CornerRadius="10" Padding="16,12,16,14" VerticalAlignment="Top">
+                                        <StackPanel>
+                                            <TextBlock Text="KEYBOARD" Style="{StaticResource PanelHeader}" Margin="0,0,0,8" />
+                                            <Grid>
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="92" />
+                                                    <ColumnDefinition Width="*" />
+                                                </Grid.ColumnDefinitions>
+                                                <Grid.RowDefinitions>
+                                                    <RowDefinition Height="26" /><RowDefinition Height="26" /><RowDefinition Height="26" /><RowDefinition Height="26" />
+                                                    <RowDefinition Height="26" /><RowDefinition Height="26" /><RowDefinition Height="26" /><RowDefinition Height="26" />
+                                                </Grid.RowDefinitions>
+                                                <Border Grid.Row="0" Style="{StaticResource Keycap}"><TextBlock Text="Ctrl+N" /></Border>
+                                                <TextBlock Grid.Row="0" Grid.Column="1" Text="New project from a read" VerticalAlignment="Center" Foreground="{DynamicResource Strong}" />
+                                                <Border Grid.Row="1" Style="{StaticResource Keycap}"><TextBlock Text="Ctrl+O" /></Border>
+                                                <TextBlock Grid.Row="1" Grid.Column="1" Text="Open a project or file" VerticalAlignment="Center" Foreground="{DynamicResource Strong}" />
+                                                <Border Grid.Row="2" Style="{StaticResource Keycap}"><TextBlock Text="Ctrl+P" /></Border>
+                                                <TextBlock Grid.Row="2" Grid.Column="1" Text="Search maps and commands" VerticalAlignment="Center" Foreground="{DynamicResource Strong}" />
+                                                <Border Grid.Row="3" Style="{StaticResource Keycap}"><TextBlock Text="Ctrl+F" /></Border>
+                                                <TextBlock Grid.Row="3" Grid.Column="1" Text="Find in the binary" VerticalAlignment="Center" Foreground="{DynamicResource Strong}" />
+                                                <Border Grid.Row="4" Style="{StaticResource Keycap}"><TextBlock Text="Ctrl+G" /></Border>
+                                                <TextBlock Grid.Row="4" Grid.Column="1" Text="Go to an address" VerticalAlignment="Center" Foreground="{DynamicResource Strong}" />
+                                                <Border Grid.Row="5" Style="{StaticResource Keycap}"><TextBlock Text="F6 – F10" /></Border>
+                                                <TextBlock Grid.Row="5" Grid.Column="1" Text="Switch the map view" VerticalAlignment="Center" Foreground="{DynamicResource Strong}" />
+                                                <Border Grid.Row="6" Style="{StaticResource Keycap}"><TextBlock Text="F5" /></Border>
+                                                <TextBlock Grid.Row="6" Grid.Column="1" Text="Jump to the next change" VerticalAlignment="Center" Foreground="{DynamicResource Strong}" />
+                                                <Border Grid.Row="7" Style="{StaticResource Keycap}"><TextBlock Text="F1" /></Border>
+                                                <TextBlock Grid.Row="7" Grid.Column="1" VerticalAlignment="Center">
+                                                    <Hyperlink Click="Shortcuts_Click" Foreground="{DynamicResource Accent}">All shortcuts</Hyperlink>
+                                                </TextBlock>
+                                            </Grid>
+                                        </StackPanel>
+                                    </Border>
+                                </Grid>
+
+                                <StackPanel Orientation="Horizontal" Margin="2,22,0,0">
+                                    <TextBlock FontFamily="{StaticResource Icons}" Text="&#xE896;" Foreground="{DynamicResource Faint}" VerticalAlignment="Center" Margin="0,0,8,0" />
+                                    <TextBlock Text="Drop a .bin, .hex, .s19 or .tfp file anywhere on this window to open it." Foreground="{DynamicResource Muted}" />
+                                </StackPanel>
                             </StackPanel>
                         </ScrollViewer>
                     </TabItem>
@@ -547,14 +642,21 @@
                     </TabItem>
                 </TabControl>
 
-                <GridSplitter Grid.Row="1" Height="5" HorizontalAlignment="Stretch" Background="Transparent" />
+                <GridSplitter Grid.Row="1" Height="5" HorizontalAlignment="Stretch" Style="{StaticResource HairSplitterH}" />
 
-                <Border Grid.Row="2" Margin="4,0,4,4" Background="{DynamicResource Chrome}" BorderBrush="{DynamicResource Line}" BorderThickness="1">
+                <Border Grid.Row="2" Background="{DynamicResource Chrome}">
                     <DockPanel>
                         <DockPanel DockPanel.Dock="Top" Margin="0,0,8,0">
-                            <TextBlock x:Name="ChangesHeader" Text="CHANGES" Style="{StaticResource PanelHeader}" Margin="10,6,10,4" />
+                            <TextBlock FontFamily="{StaticResource Icons}" Text="&#xE81C;" FontSize="12" Foreground="{DynamicResource Muted}" VerticalAlignment="Center" Margin="12,4,0,0" />
+                            <TextBlock x:Name="ChangesHeader" Text="CHANGES" Style="{StaticResource PanelHeader}" Margin="8,8,10,6" />
                         </DockPanel>
-                        <ListView x:Name="ChangesList" BorderThickness="0" MouseDoubleClick="ChangesList_MouseDoubleClick">
+                        <Grid>
+                        <TextBlock Style="{StaticResource EmptyState}" Panel.ZIndex="1" MaxWidth="460" Text="No changes to list. Pick a comparison version under “vs” in the toolbar; the maps that differ from it show up here.">
+                            <TextBlock.Visibility>
+                                <Binding Path="HasItems" ElementName="ChangesList" Converter="{StaticResource NotVisible}" />
+                            </TextBlock.Visibility>
+                        </TextBlock>
+                        <ListView x:Name="ChangesList" BorderThickness="0" Background="Transparent" MouseDoubleClick="ChangesList_MouseDoubleClick">
                             <ListView.View>
                                 <GridView>
                                     <GridViewColumn Header="What" Width="260" DisplayMemberBinding="{Binding What}" />
@@ -568,6 +670,7 @@
                                 </GridView>
                             </ListView.View>
                         </ListView>
+                        </Grid>
                     </DockPanel>
                 </Border>
             </Grid>

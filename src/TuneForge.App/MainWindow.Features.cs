@@ -26,6 +26,7 @@ public partial class MainWindow
         if (Keyboard.Modifiers == ModifierKeys.None && key is >= Key.F6 and <= Key.F10)
         {
             ActiveDoc?.SetView(key - Key.F6);
+            SyncContextStrip();
             e.Handled = true;
             return;
         }
