@@ -62,7 +62,7 @@ public static class ChecksumAuto
             var marelli = MarelliScanner.Scan(image.Span);
             if (marelli.Checksums.Count > 0)
                 return new("marelli", "Marelli " + marelli.Layout, marelli.Checksums.Count, marelli.Checksums.Count - marelli.VerifiedCount,
-                    marelli.Checksums.Select(c => $"{c.Range} {(c.Words ? "word" : "byte")} sum at 0x{c.StoreOffset:X}  " +
+                    marelli.Checksums.Select(c => $"{c.Describe()}  " +
                                                   (c.Valid ? "OK" : $"stored 0x{c.Stored:X4}, should be 0x{c.Calculated:X4}")).ToList());
 
             if (TryMe7(image) is { } me7)
