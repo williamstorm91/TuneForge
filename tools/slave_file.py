@@ -97,6 +97,9 @@ def command_encode(folder, out, template, data_type):
         xml_name = next(i.filename for i in z.infolist() if i.filename.lower().endswith(".xml"))
         xml = z.read(xml_name).decode("utf-8")
         original = image_name(z)
+        # keep each entry's compression method as the original had it: a re-packed file that differs in more than the
+        # hash is a variable nobody needs when a tool refuses it
+        methods = {i.filename: i.compress_type for i in z.infolist()}
 
     xml = re.sub(r"<hash>[^<]*</hash>", f"<hash>{digest}</hash>", xml)
     xml = re.sub(r"<timestamp>[^<]*</timestamp>", f"<timestamp>{int(time.time() * 1000)}</timestamp>", xml)
@@ -104,8 +107,8 @@ def command_encode(folder, out, template, data_type):
     xml = re.sub(r"<name>[^<]*\.bin</name>", f"<name>{original}</name>", xml)
 
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
-        z.writestr(original, data, compress_type=zipfile.ZIP_STORED)
-        z.writestr(xml_name, xml.encode("utf-8"), compress_type=zipfile.ZIP_DEFLATED)
+        z.writestr(original, data, compress_type=methods.get(original, zipfile.ZIP_DEFLATED))
+        z.writestr(xml_name, xml.encode("utf-8"), compress_type=methods.get(xml_name, zipfile.ZIP_DEFLATED))
     print(f"wrote {out}: {len(data):,} bytes of image, hash {digest[:16]}…, type {data_type}")
     print("the tool checks that hash: if it mismatches what it expects, it rejects the file")
     return 0
