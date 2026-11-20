@@ -3,7 +3,7 @@ using TuneForge.Core.Binary;
 namespace TuneForge.Core.Checksums;
 
 /// <summary>What the first checksum reader that recognises an image says about it.</summary>
-/// <param name="Engine">Stable id: edc16, medc17, edc15, marelli, me7, generic, or none.</param>
+/// <param name="Engine">Stable id: edc16, medc17, edc15, mjd, marelli, me7, generic, or none.</param>
 /// <param name="Name">What to show a user: "EDC16", "MED17/EDC17", "EDC15P v4.1 (classic)", "ME7", "Generic".</param>
 /// <param name="Structures">How many checksum structures the reader can check.</param>
 /// <param name="Invalid">How many of them do not hold.</param>
@@ -19,6 +19,7 @@ public sealed record ChecksumVerdict(string Engine, string Name, int Structures,
     {
         "edc16" or "edc15" => Structures == 1 ? "region" : "regions",
         "medc17" => Structures == 1 ? "structure" : "structures",
+        "mjd" => Structures == 1 ? "checksum" : "checksums",
         _ => Structures == 1 ? "block" : "blocks",
     };
 
@@ -27,7 +28,7 @@ public sealed record ChecksumVerdict(string Engine, string Name, int Structures,
 
 /// <summary>
 /// One place that asks every checksum reader this build has, in a fixed order – EDC16 regions, MED17/EDC17 block
-/// tables, EDC15P v4.1 regions, Magneti Marelli IAW headers, an ME7 layout read out of the ROM, then the generic detector – and lets the first one
+/// tables, EDC15P v4.1 regions, Magneti Marelli MJD and IAW headers, an ME7 layout read out of the ROM, then the generic detector – and lets the first one
 /// that recognises the image answer. The coverage sweep, the main window's checksum badge, "Correct checksums now",
 /// save and export all go through here, so they cannot disagree about a file.
 /// </summary>
@@ -58,6 +59,12 @@ public static class ChecksumAuto
                 return new("edc15", edc15.Variant, edc15.CheckableCount, edc15.CheckableCount - edc15.VerifiedCount,
                     edc15.Regions.Where(r => !r.Empty)
                         .Select(r => $"{r.Range}  {(r.Valid ? "OK" : $"stored 0x{r.Stored:X8}, should be 0x{r.Calculated:X8}")}").ToList());
+
+            if (MjdScanner.Scan(image.Span, original == null ? default : original.Span) is { CheckableCount: > 0 } mjd)
+                return new("mjd", "Marelli " + mjd.Family, mjd.CheckableCount, mjd.CheckableCount - mjd.VerifiedCount,
+                    mjd.Fields.Select(f => $"{f.Name} at 0x{f.Offset:X}  " + (f.Calculated is not { } calc ? $"not checked: {f.How}"
+                        : f.Valid ? $"OK ({f.How})" : $"stored 0x{f.Stored:X4}, should be 0x{calc:X4} ({f.How})")).ToList(),
+                    string.Join(" ", mjd.Notes));
 
             var marelli = MarelliScanner.Scan(image.Span);
             if (marelli.Checksums.Count > 0)
@@ -105,6 +112,9 @@ public static class ChecksumAuto
                 break;
             case "edc15":
                 Edc15Scanner.Fix(image, Edc15Scanner.Scan(image.Span).Regions);
+                break;
+            case "mjd":
+                MjdScanner.Fix(image, original == null ? default : original.Span);
                 break;
             case "marelli":
                 MarelliScanner.Fix(image, MarelliScanner.Scan(image.Span).Checksums);
