@@ -204,4 +204,30 @@ public class DiffSummaryTests
         Assert.All(summary.Runs, r => Assert.Equal(["WIDE"], r.Maps));
         Assert.Single(summary.Maps);
     }
+
+    [Fact]
+    public void AProjectWhoseManifestIsAbsurdlyLargeIsRefusedBeforeItIsParsed()
+    {
+        // the size is checked before a single byte is read or deserialised, so the content does not matter: 20 MB of
+        // zeros in "project.json" is refused with the reason, instead of being inflated and parsed
+        string path = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "tf_bomb_" + Guid.NewGuid().ToString("N") + ".tfp");
+        try
+        {
+            using (var fs = System.IO.File.Create(path))
+            using (var zip = new System.IO.Compression.ZipArchive(fs, System.IO.Compression.ZipArchiveMode.Create))
+            using (var es = zip.CreateEntry("project.json", System.IO.Compression.CompressionLevel.SmallestSize).Open())
+            {
+                var padding = new byte[1 << 20];
+                for (int i = 0; i < 20; i++) es.Write(padding, 0, padding.Length);
+            }
+
+            var error = Assert.Throws<InvalidDataException>(() => ProjectFile.Load(path));
+
+            Assert.Contains("manifest", error.Message, StringComparison.OrdinalIgnoreCase);
+        }
+        finally
+        {
+            try { File.Delete(path); } catch (IOException) { }
+        }
+    }
 }

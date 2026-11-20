@@ -76,10 +76,20 @@ public static class ProjectFile
         return Load(fs);
     }
 
+    /// <summary>
+    /// The largest image a project may hold, and the largest manifest it may declare. A .tfp is a zip, so an entry can
+    /// claim to inflate to gigabytes: a few hundred bytes of crafted input would otherwise be an out-of-memory crash or a
+    /// filled disk. 64 MB per version covers a 4 MB ECU many times over; the manifest is metadata and gets 16 MB.
+    /// </summary>
+    public const long MaxVersionBytes = 64L * 1024 * 1024;
+    public const long MaxManifestBytes = 16L * 1024 * 1024;
+
     public static Project Load(Stream stream)
     {
         using var zip = new ZipArchive(stream, ZipArchiveMode.Read, leaveOpen: true);
         var mEntry = zip.GetEntry("project.json") ?? throw new InvalidDataException("Not a TuneForge project: project.json missing.");
+        if (mEntry.Length > MaxManifestBytes)
+            throw new InvalidDataException($"project.json claims {mEntry.Length:N0} bytes, more than a project manifest can be.");
         Manifest m;
         using (var ms = mEntry.Open())
             m = JsonSerializer.Deserialize<Manifest>(ms, Json) ?? throw new InvalidDataException("project.json is empty.");
@@ -99,9 +109,22 @@ public static class ProjectFile
         foreach (var ve in m.Versions)
         {
             var be = zip.GetEntry(ve.File) ?? throw new InvalidDataException($"Missing version data {ve.File}.");
+            if (be.Length > MaxVersionBytes)
+                throw new InvalidDataException(
+                    $"Version '{ve.Name}' claims {be.Length:N0} bytes, more than the {MaxVersionBytes:N0}-byte limit for a version");
             using var bs = be.Open();
             using var buf = new MemoryStream();
-            bs.CopyTo(buf);
+            // CopyTo trusts the entry's declared length; a zip can lie about it, so the copy stops at the limit too
+            var chunk = new byte[81920];
+            long total = 0;
+            int read;
+            while ((read = bs.Read(chunk, 0, chunk.Length)) > 0)
+            {
+                total += read;
+                if (total > MaxVersionBytes)
+                    throw new InvalidDataException($"Version '{ve.Name}' inflates past the {MaxVersionBytes:N0}-byte limit");
+                buf.Write(chunk, 0, read);
+            }
             var image = new BinaryImage(buf.ToArray());
             if (!string.Equals(image.Sha256(), ve.Sha256, StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException($"Version '{ve.Name}' is corrupt (hash mismatch).");
