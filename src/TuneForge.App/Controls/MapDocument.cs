@@ -18,7 +18,6 @@ public sealed class MapDocument : DockPanel
     private readonly TextBlock _title = new() { FontSize = 15, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center };
     private readonly TextBlock _sub = new() { Foreground = Theme.InkMuted, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(10, 0, 0, 0) };
     private readonly ComboBox _display = new() { Width = 150, VerticalContentAlignment = VerticalAlignment.Center };
-    private readonly List<ToggleButton> _viewButtons = [];
 
     public static readonly string[] ViewNames = ["Text", "2D", "3D", "Text + 2D", "Text + 3D"];
 
@@ -64,24 +63,7 @@ public sealed class MapDocument : DockPanel
         DockPanel.SetDock(line, Dock.Top);
         Children.Add(line);
 
-        // bottom view strip
-        var strip = new Border { BorderThickness = new Thickness(0, 1, 0, 0), Padding = new Thickness(6, 2, 6, 2) };
-        strip.SetResourceReference(Border.BackgroundProperty, "Canvas");
-        strip.SetResourceReference(Border.BorderBrushProperty, "Line");
-        var sp = new StackPanel { Orientation = Orientation.Horizontal };
-        for (int i = 0; i < ViewNames.Length; i++)
-        {
-            int idx = i;
-            var b = new ToggleButton { Style = (Style)Application.Current.Resources["ToggleTool"], Content = ViewNames[i], Padding = new Thickness(10, 2, 10, 2), ToolTip = $"View: {ViewNames[i]} (F{6 + i})" };
-            b.Click += (_, _) => SetView(idx);
-            _viewButtons.Add(b);
-            sp.Children.Add(b);
-        }
-        strip.Child = sp;
-        DockPanel.SetDock(strip, Dock.Bottom);
-        Children.Add(strip);
-
-        // body
+        // body (the view switch lives in the main window's context strip)
         var body = new Grid();
         body.RowDefinitions.Add(_tableRow);
         body.RowDefinitions.Add(_splitRow);
@@ -103,7 +85,6 @@ public sealed class MapDocument : DockPanel
     public void SetView(int mode)
     {
         View = mode;
-        for (int i = 0; i < _viewButtons.Count; i++) _viewButtons[i].IsChecked = i == mode;
         bool table = mode is 0 or 3 or 4, chart = mode != 0;
         Chart.Lines2D = mode is 1 or 3;
         SyncChart();
