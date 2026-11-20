@@ -50,7 +50,8 @@ switch (command)
     case "csv": return CsvCommand(path, limit);
     case "mapdb": return MapDbCommand(path, rest, ValueOf("--out"), ValueOf("--anchor"), ValueOf("--against"), ValueOf("--name"), limit, ValueOf("--map"));
     case "script":
-        return ScriptCommand(path, rest.FirstOrDefault(), ValueOf("--write-rom"), Has("--dry-run"), Has("--continue"), Has("--trace"));
+        return ScriptCommand(path, rest.FirstOrDefault(), ValueOf("--write-rom"), Has("--dry-run"), Has("--continue"),
+            Has("--trace"), Has("--force-write"));
     case "xdf": return XdfCommand(rest, path, ValueOf("--out"));
     case "a2lexport": return A2lExportCommand(path, ValueOf("--out"), ValueOf("--rom"));
     case "structure": return StructureCommand(path, ValueOf("--insert"), ValueOf("--delete"), ValueOf("--fill"), ValueOf("--out"));
@@ -1275,7 +1276,8 @@ int ScanCommand(string folder, string? dbPath, string? outPath, bool flat, bool 
     return 0;
 }
 
-int ScriptCommand(string romPath, string? scriptPath, string? writeRomPath, bool dryRun, bool continueOnError, bool trace)
+int ScriptCommand(string romPath, string? scriptPath, string? writeRomPath, bool dryRun, bool continueOnError, bool trace,
+    bool forceWrite)
 {
     if (scriptPath == null) { Usage(); return 2; }
     BinaryImage image;
@@ -1351,6 +1353,15 @@ int ScriptCommand(string romPath, string? scriptPath, string? writeRomPath, bool
         }
     }
     Console.WriteLine(result.Report());
+
+    // A script that failed did not do what it was told, so its half-finished image must not reach a file. This used to
+    // write anyway: `checksums fix` with no layout reported an error and still produced a ROM that looked corrected.
+    if (!result.Ok && writeRomPath != null && !dryRun)
+    {
+        Console.Error.WriteLine($"refusing to write {writeRomPath}: the script reported {result.Errors.Count} error(s), so the " +
+                                "image is not what the script asked for" + (forceWrite ? " (--force-write overrides this)" : ""));
+        if (!forceWrite) return 1;
+    }
 
     if (writeRomPath != null && !dryRun)
     {

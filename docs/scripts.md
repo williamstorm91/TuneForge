@@ -172,3 +172,15 @@ cells it changed and the line as it ran, with variables substituted:
 A wrong selection is the usual scripting mistake, and this is the record that shows which line made it: a `select` that
 matched nothing is visible before the `add` that followed it, and a loop body shows one line per iteration. The same
 trace is in `ScriptResult.Trace` for callers, so a report or a dialog can show it without re-running anything.
+
+## A failed script writes nothing
+
+```
+tf-inspect script <rom> <file.tfs> --maps <defs> --layout cb.tfchk --write-rom out.bin
+```
+
+If any command reports an error, `--write-rom` is **refused** and the exit code is 1, because the image in memory is not what
+the script asked for. The case that made this necessary: `checksums fix` with no layout exits with "no checksums are
+defined", and the tool used to write the ROM anyway - a file that looked tuned and corrected, with seven stale checksums in
+it. `--force-write` overrides the refusal for the rare case where a partial result is what is wanted, and says so in the
+output. Nothing is written in `--dry-run` either way.
