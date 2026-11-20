@@ -132,9 +132,10 @@ void Usage()
           sync <rom> <defs> [--limit N]  what a definition file would change against the definitions the rom implies
           edc15 <file> [--limit N] [--fix [--write-rom out.bin]]
                                          read and check the v4.1 regions of a Bosch EDC15P (VAG TDI) file
-          coverage <folder> [--out report.csv] [--ext bin,ori,mod] [--limit N]
+          coverage <folder> [--out report.csv] [--ext bin,ori,mod | --ext all] [--limit N]
                                          which files in a folder have a checksum layout this build can read, how many
-                                         verified, how many were corrected in memory, and what has no reader yet
+                                         verified, how many were corrected in memory, and what has no reader yet;
+                                 --ext all reads every extension except archives, pictures, documents and definitions
           edc16 <file> [--limit N] [--fix [--write-rom out.bin]]
                                          read and check the protected regions an EDC16U1/U31/U34 file declares;
                                          --fix absorbs the difference into each region's checksum dword
@@ -1069,7 +1070,8 @@ int CoverageCommand(string folder, string? outPath, int limit, string? extList)
     }
 
     var options = new TuneForge.Core.Checksums.ChecksumCoverage.Options();
-    if (extList != null && extList.Length > 0) options.Extensions = extList.Split(',', StringSplitOptions.RemoveEmptyEntries);
+    if (string.Equals(extList, "all", StringComparison.OrdinalIgnoreCase)) options = TuneForge.Core.Checksums.ChecksumCoverage.Options.AllExtensions();
+    else if (extList != null && extList.Length > 0) options.Extensions = extList.Split(',', StringSplitOptions.RemoveEmptyEntries);
 
     var watch = System.Diagnostics.Stopwatch.StartNew();
     TuneForge.Core.Checksums.CoverageReport report;

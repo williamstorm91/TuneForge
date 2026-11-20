@@ -64,9 +64,9 @@ public sealed class CoverageReport(List<CoverageRow> rows)
 
     public string ToCsv()
     {
-        var sb = new System.Text.StringBuilder("file,size,family,engine,structures,invalid_before,invalid_after,note\n");
+        var sb = new System.Text.StringBuilder("path,size,family,engine,structures,invalid_before,invalid_after,note\n");
         foreach (var r in Rows)
-            sb.AppendLine($"{System.IO.Path.GetFileName(r.Path)},{r.Size},{r.Family},{r.Engine},{r.Structures}," +
+            sb.AppendLine($"\"{r.Path.Replace("\"", "'")}\",{r.Size},{r.Family},{r.Engine},{r.Structures}," +
                           $"{r.InvalidBefore},{r.InvalidAfter},\"{r.Note.Replace("\"", "'")}\"");
         return sb.ToString();
     }
@@ -78,9 +78,24 @@ public static class ChecksumCoverage
     {
         public long MinBytes { get; set; } = 0x8000;
         public long MaxBytes { get; set; } = 8L * 1024 * 1024;
+        /// <summary>Extensions to read; empty = every extension not in <see cref="Exclude"/>.</summary>
         public string[] Extensions { get; set; } = ["bin", "ori", "mod", "org"];
+        /// <summary>Never read as a ROM (only used when <see cref="Extensions"/> is empty): archives, pictures,
+        /// documents, programs and map definitions that share folders with reads.</summary>
+        public string[] Exclude { get; set; } = NotReads;
         public bool IncludeGenericDetector { get; set; } = true;
+
+        /// <summary>Every extension, minus the ones that are known not to be reads. Shops name reads *.044, *.std, *.mix …</summary>
+        public static Options AllExtensions() => new() { Extensions = [] };
     }
+
+    public static readonly string[] NotReads =
+    [
+        "zip", "rar", "7z", "gz", "tgz", "cab", "arj", "lzh", "jpg", "jpeg", "png", "gif", "bmp", "tif", "tiff", "ico", "psd",
+        "pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "rtf", "txt", "htm", "html", "mht", "xml", "csv", "ini", "log",
+        "nfo", "url", "lnk", "exe", "dll", "com", "bat", "msi", "sys", "ocx", "chm", "hlp", "mp3", "wav", "avi", "wmv", "mpg",
+        "mp4", "mov", "swf", "a2l", "kp", "dam", "xdf", "ols", "tfp", "json", "db", "mdb", "dlcnt", "md",
+    ];
 
     public static CoverageReport Sweep(string folder, Options? options = null)
     {
@@ -88,8 +103,9 @@ public static class ChecksumCoverage
         var rows = new List<CoverageRow>();
         foreach (string path in System.IO.Directory.EnumerateFiles(folder, "*", System.IO.SearchOption.AllDirectories))
         {
-            if (options.Extensions.Length > 0 &&
-                !options.Extensions.Contains(System.IO.Path.GetExtension(path).TrimStart('.'), StringComparer.OrdinalIgnoreCase))
+            string ext = System.IO.Path.GetExtension(path).TrimStart('.');
+            if (options.Extensions.Length > 0 ? !options.Extensions.Contains(ext, StringComparer.OrdinalIgnoreCase)
+                                              : options.Exclude.Contains(ext, StringComparer.OrdinalIgnoreCase))
                 continue;
             byte[] data;
             try { data = System.IO.File.ReadAllBytes(path); }
