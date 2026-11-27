@@ -74,6 +74,7 @@ switch (command)
     case "edc16": return Edc16Command(path, limit, Has("--fix"), ValueOf("--write-rom"));
     case "coverage": return CoverageCommand(path, ValueOf("--out"), limit, ValueOf("--ext"));
     case "edc15": return Edc15Command(path, limit, Has("--fix"), ValueOf("--write-rom"));
+    case "mjd": return MjdCommand(path, limit, Has("--fix"), ValueOf("--write-rom"), ValueOf("--original"));
     case "sync": return SyncCommand(path, rest.FirstOrDefault(), limit);
     case "diff": return DiffCommand(path, rest.FirstOrDefault(), ValueOf("--maps"), limit);
     case "scan": return ScanCommand(path, ValueOf("--db"), ValueOf("--out"), Has("--flat"), Has("--all"));
@@ -132,6 +133,9 @@ void Usage()
           sync <rom> <defs> [--limit N]  what a definition file would change against the definitions the rom implies
           edc15 <file> [--limit N] [--fix [--write-rom out.bin]]
                                          read and check the v4.1 regions of a Bosch EDC15P (VAG TDI) file
+          mjd <file> [--original ori.bin] [--fix [--write-rom out.bin]]
+                                         read and check the CODE/C1-C4 fields of a Magneti Marelli MJD (1.3 Multijet);
+                                         --original supplies the full read a calibration-only read needs for C1 and C2
           coverage <folder> [--out report.csv] [--ext bin,ori,mod | --ext all] [--limit N]
                                          which files in a folder have a checksum layout this build can read, how many
                                          verified, how many were corrected in memory, and what has no reader yet;
@@ -1059,6 +1063,59 @@ int Edc15Command(string path, int limit, bool fix, string? writeRomPath)
         }
     }
     return after.AllValid ? 0 : 1;
+}
+
+int MjdCommand(string path, int limit, bool fix, string? writeRomPath, string? originalPath)
+{
+    BinaryImage image;
+    ReadOnlyMemory<byte> original = default;
+    try
+    {
+        image = new BinaryImage(FirmwareFile.Load(path).Data);
+        if (originalPath != null) original = FirmwareFile.Load(originalPath).Data;
+    }
+    catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException)
+    {
+        Console.Error.WriteLine($"{path}: {ex.Message}");
+        return 1;
+    }
+
+    var scan = TuneForge.Core.Checksums.MjdScanner.Scan(image.Span, original.Span);
+    Console.WriteLine($"{Path.GetFileName(path)}: {image.Length:N0} bytes");
+    if (scan == null)
+    {
+        Console.WriteLine("  no MJD sector header (AA55CC33 next to a 0x06 'F' id) in this file");
+        return 2;
+    }
+
+    Console.WriteLine($"  {scan.Family}, calibration sector at 0x{scan.CalBase:X}: {scan.CheckableCount} field(s) checked, " +
+                      $"{scan.VerifiedCount} hold" + (scan.CheckableCount > 0 && scan.CheckableCount == scan.VerifiedCount ? " - every one" : ""));
+    foreach (var f in scan.Fields.Take(limit))
+        Console.WriteLine($"    {f.Name,-4} 0x{f.Offset:X6}  " + (f.Calculated is { } calc
+            ? $"stored 0x{f.Stored:X4} calculated 0x{calc:X4}  {(f.Valid ? "OK" : "DIFFERS")}  ({f.How})"
+            : $"not checked: {f.How}"));
+    foreach (var note in scan.Notes) Console.WriteLine($"  ! {note}");
+
+    if (!fix)
+    {
+        Console.WriteLine("  note: this reads what the file declares. Add --fix to correct it.");
+        return scan.VerifiedCount == scan.CheckableCount ? 0 : 1;
+    }
+
+    int corrected = TuneForge.Core.Checksums.MjdScanner.Fix(image, original.Span);
+    var after = TuneForge.Core.Checksums.MjdScanner.Scan(image.Span, original.Span)!;
+    Console.WriteLine($"  corrected {corrected} field(s); " +
+                      (after.VerifiedCount == after.CheckableCount ? "every checkable field now holds" : $"{after.CheckableCount - after.VerifiedCount} still do not"));
+    if (writeRomPath != null)
+    {
+        try { FirmwareFile.Save(writeRomPath, image.Span, 0, FirmwareFormat.Raw); Console.WriteLine($"  written to {writeRomPath}"); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Console.Error.WriteLine($"{writeRomPath}: {ex.Message}");
+            return 1;
+        }
+    }
+    return after.VerifiedCount == after.CheckableCount ? 0 : 1;
 }
 
 int CoverageCommand(string folder, string? outPath, int limit, string? extList)
