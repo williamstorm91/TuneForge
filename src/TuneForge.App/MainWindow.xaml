@@ -117,6 +117,7 @@
                 <MenuItem Header="Compare with the comparison _version" Click="CompareWithVersion_Click" />
                 <MenuItem Header="Find c_opies of this map…" Click="FindCopies_Click" />
                 <MenuItem Header="_Write this map to its copies" Click="WriteToCopies_Click" />
+                <MenuItem Header="Find maps _outside their range…" Click="AuditRanges_Click" ToolTip="Every map whose values leave the minimum and maximum its definition declares - a checksum cannot see this, because the bytes are intact" />
                 <Separator />
                 <MenuItem Header="_Checksums…" Click="Checksums_Click" />
                 <MenuItem Header="Correct checksums _now" Click="FixChecksums_Click" />

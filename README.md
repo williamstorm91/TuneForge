@@ -136,6 +136,7 @@ dotnet run --project tools/TuneForge.LicenseTool -- issue --key ../licensing-key
 - **Edit axis values:** double-click an X or Y axis header in the map table to change that axis point in the binary (one undo step; it warns if the axis stops rising).
 - **Hexdump byte tools** (Selection menu): copy bytes as hex (Ctrl+C), paste hex bytes at the cursor (Ctrl+V), fill the selection with a byte pattern, and take the selection from the comparison version.
 - **Selection statistics:** the status bar shows min, max and average of the selected elements. Its tooltip adds Sum8, Sum16 and CRC-32 of the selected bytes, which helps when hunting checksums.
+- **Find maps outside their range:** Edit › Find maps outside their range… reports every map holding values past the minimum and maximum its own definition declares, and selects those maps in the list. A checksum cannot catch this - the bytes are intact, the value is not. `tf-inspect limits <rom> <defs>` does the same headless and exits 1 when one is outside, so a build or a script can gate on it.
 
 ## Added in v0.8
 - **WinOLS map pack import (`.kp`).** Maps › Map import: WinOLS map pack (.kp)… reads the pack format WinOLS 2.24 writes

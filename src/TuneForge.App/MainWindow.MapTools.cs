@@ -35,6 +35,55 @@ public partial class MainWindow
         StatusText.Text = "Comparing with the comparison version again.";
     }
 
+    /// <summary>
+    /// Finds the maps whose values sit outside the minimum and maximum their own definition declares, selects them in the
+    /// map list and says what it found. This is the check no checksum can make: a cell that ran past the range its
+    /// definition allows is intact bytes, so every checksum still holds - the value is what is wrong.
+    /// </summary>
+    private void AuditRanges_Click(object sender, RoutedEventArgs e)
+    {
+        if (_project == null || Current == null) { StatusText.Text = "Open a project first."; return; }
+        var defined = _project.Maps.Where(m => m.Min != null || m.Max != null).ToList();
+        if (defined.Count == 0)
+        {
+            MessageBox.Show(this,
+                "None of this project's map definitions declares a minimum or maximum, so there is no range to check." +
+                Environment.NewLine + Environment.NewLine +
+                "The limits live in the definition - a WinOLS map list, an A2L or a DAMOS carries them - not in the file.",
+                "Map ranges", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+
+        var breaches = MapLimits.Outside(Current.Image, _project.Maps);
+        MapList.SelectedItems.Clear();
+        if (breaches.Count == 0)
+        {
+            StatusText.Text = $"Map ranges: {defined.Count:N0} definition(s) declare a range, every one stays inside it.";
+            MessageBox.Show(this, $"All {defined.Count:N0} map(s) that declare a range stay inside it on {Current.Name}.",
+                "Map ranges", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+
+        // the list is a filtered view, so an active name filter has to go before the offending rows can be selected
+        if (SearchBox != null && SearchBox.Text.Length > 0) SearchBox.Text = "";
+        var ids = breaches.Select(b => b.Map.Id).ToHashSet();
+        int shown = 0;
+        foreach (var row in _mapRows.Where(r => ids.Contains(r.Map.Id)))
+            if (MapList.Items.Contains(row)) { MapList.SelectedItems.Add(row); shown++; }
+
+        int cells = breaches.Sum(b => b.Cells);
+        string detail = string.Join(Environment.NewLine,
+            breaches.OrderByDescending(b => b.Cells).Take(10).Select(b => "  " + b.Describe(b.Map.Unit)));
+        string more = breaches.Count > 10 ? Environment.NewLine + $"  ... and {breaches.Count - 10} more" : "";
+        MessageBox.Show(this,
+            $"{breaches.Count:N0} map(s) hold {cells:N0} cell(s) outside the range their definition declares:" +
+            Environment.NewLine + Environment.NewLine + detail + more + Environment.NewLine + Environment.NewLine +
+            "A checksum cannot see this: the bytes are intact, the values are not.",
+            "Map ranges", MessageBoxButton.OK, MessageBoxImage.Warning);
+        StatusText.Text = $"Map ranges: {breaches.Count:N0} map(s) outside, {cells:N0} cell(s)" +
+                          (shown < breaches.Count ? $" - {shown} selected, the rest are hidden by a filter" : " - selected in the map list") + ".";
+    }
+
     /// <summary>Searches the original for byte-identical copies of the selected map and adds definitions for them.</summary>
     private void FindCopies_Click(object sender, RoutedEventArgs e)
     {

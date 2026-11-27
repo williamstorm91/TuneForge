@@ -76,6 +76,7 @@ switch (command)
     case "edc15": return Edc15Command(path, limit, Has("--fix"), ValueOf("--write-rom"));
     case "mjd": return MjdCommand(path, limit, Has("--fix"), ValueOf("--write-rom"), ValueOf("--original"));
     case "sync": return SyncCommand(path, rest.FirstOrDefault(), limit);
+    case "limits": return LimitsCommand(path, rest.FirstOrDefault(), limit);
     case "diff": return DiffCommand(path, rest.FirstOrDefault(), ValueOf("--maps"), limit);
     case "scan": return ScanCommand(path, ValueOf("--db"), ValueOf("--out"), Has("--flat"), Has("--all"));
     default: Usage(); return 2;
@@ -131,6 +132,9 @@ void Usage()
           diff <a.bin> <b.bin> [--maps <defs>] [--limit N]
                                          what changed between two files, and which definitions the changes fall in
           sync <rom> <defs> [--limit N]  what a definition file would change against the definitions the rom implies
+          limits <rom> <defs> [--limit N]
+                                         every map whose values sit outside the minimum and maximum its own definition
+                                         declares - the check no checksum can make; exits 1 when one does
           edc15 <file> [--limit N] [--fix [--write-rom out.bin]]
                                          read and check the v4.1 regions of a Bosch EDC15P (VAG TDI) file
           mjd <file> [--original ori.bin] [--fix [--write-rom out.bin]]
@@ -993,6 +997,40 @@ int DiffCommand(string firstPath, string? secondPath, string? mapsPath, int limi
             Console.WriteLine($"    {Trunc(change.Map.Name, 26),-26} {change.ChangedCells,5} cell(s)  max Δ {change.MaxAbsDelta:0.###}");
     }
     return 0;
+}
+
+int LimitsCommand(string romPath, string? defsPath, int limit)
+{
+    if (defsPath == null) { Usage(); return 2; }
+    BinaryImage image;
+    List<MapDefinition> maps;
+    try
+    {
+        image = new BinaryImage(FirmwareFile.Load(romPath).Data);
+        maps = TuneForge.Core.Import.MapListSync.Load(defsPath, image.Length);
+    }
+    catch (Exception ex) when (ex is FormatException or IOException or InvalidDataException or UnauthorizedAccessException)
+    {
+        Console.Error.WriteLine($"{Path.GetFileName(ex is FormatException or InvalidDataException ? defsPath : romPath)}: {ex.Message}");
+        return 1;
+    }
+
+    Console.WriteLine($"{Path.GetFileName(romPath)} against {Path.GetFileName(defsPath)}: {maps.Count} definition(s)");
+    var breaches = TuneForge.Core.Maps.MapLimits.Outside(image, maps);
+    if (breaches.Count == 0)
+    {
+        Console.WriteLine("  every map with a declared range stays inside it");
+        return 0;
+    }
+
+    int cells = breaches.Sum(b => b.Cells);
+    Console.WriteLine($"  {breaches.Count} map(s) outside their declared range, {cells:N0} cell(s):");
+    foreach (var b in breaches.OrderByDescending(b => b.Cells).Take(limit))
+        Console.WriteLine($"    {b.Describe(b.Map.Unit)}");
+    if (breaches.Count > limit) Console.WriteLine($"    ... {breaches.Count - limit} more");
+    Console.WriteLine("  note: a cell outside its map's range is intact bytes, so no checksum reports it - raise the map's" +
+                      " limits only if the hardware really uses them");
+    return 1;
 }
 
 int SyncCommand(string romPath, string? defsPath, int limit)
