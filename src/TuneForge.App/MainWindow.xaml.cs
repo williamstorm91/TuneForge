@@ -69,7 +69,7 @@ public partial class MainWindow : Window
     private List<PaletteItem> _paletteAll = [];
 
     private const string ProjectFilter = "TuneForge project (*.tfp)|*.tfp";
-    private const string BinaryFilter = "ECU files (*.bin;*.ori;*.mod;*.hex;*.s19;*.srec;*.mot)|*.bin;*.ori;*.mod;*.hex;*.ihex;*.s19;*.s28;*.s37;*.srec;*.mot|All files (*.*)|*.*";
+    private const string BinaryFilter = "ECU files (*.bin;*.ori;*.mod;*.hex;*.s19;*.srec;*.mot;*.slave)|*.bin;*.ori;*.mod;*.hex;*.ihex;*.s19;*.s28;*.s37;*.srec;*.mot;*.slave|All files (*.*)|*.*";
     private const string ExportFilter = "Binary (*.bin)|*.bin|Intel HEX (*.hex)|*.hex|Motorola S-record (*.s19)|*.s19;*.srec;*.mot";
 
     public MainWindow()
@@ -568,6 +568,39 @@ public partial class MainWindow : Window
                 LoadProject(ProjectFile.Load(file), file);
                 return;
             }
+            // an Alientech slave file is a zip with the image inside: open it as a project and keep what the job says
+            if (file.EndsWith(".slave", StringComparison.OrdinalIgnoreCase) && SlaveFile.LooksLikeSlave(file))
+            {
+                var slave = SlaveFile.Read(file);
+                if (slave.Image.Length == 0) throw new InvalidDataException("The slave file carries an empty image.");
+                if (slave.LooksEncrypted)
+                {
+                    // The payload is encrypted/compressed (entropy near 8). Loading it as a ROM would be noise, so stop
+                    // and say so rather than filling a project with unreadable bytes.
+                    MessageBox.Show(this,
+                        $"This slave file's image is encrypted (entropy {slave.Entropy:0.00} of 8.0), not a plain ROM.\n\n" +
+                        $"ECU {slave.Metadata.EcuName}, model {slave.Metadata.ModelId}; {slave.Image.Length:N0} bytes; " +
+                        $"{(slave.HashMatches ? "declared hash matches" : "declared hash does not match")}.\n\n" +
+                        "TuneForge cannot find maps in an encrypted image. Decrypt it with Alientech's own tooling first, " +
+                        "then open the plaintext read here.",
+                        "Encrypted slave file", MessageBoxButton.OK, MessageBoxImage.Information);
+                    StatusText.Text = $"Alientech slave: {slave.Metadata.Summary()} — image is encrypted (entropy {slave.Entropy:0.00}); not opened.";
+                    return;
+                }
+                var sp = Project.FromBinary(slave.Image, Path.GetFileNameWithoutExtension(file), Path.GetFileName(file));
+                sp.Info.EcuName = slave.Metadata.EcuName;
+                sp.Info.HardwareNumber = slave.Metadata.ModelId;
+                string hash = slave.Metadata.DeclaredHash.Length == 0 ? "no hash in slave.xml"
+                    : slave.HashMatches ? "hash in slave.xml matches" : "hash in slave.xml does NOT match the image";
+                string size = slave.Metadata.HasRange ? $"{slave.Image.Length:N0} of {slave.Metadata.DeclaredBytes:N0} declared bytes" : $"{slave.Image.Length:N0} bytes";
+                sp.Info.Notes = $"Alientech slave file · {slave.Metadata.Summary()} · model {slave.Metadata.ModelId} · image {slave.ImageName} ({size}) · {hash}";
+                LoadProject(sp, null);
+                _dirty = true;
+                UpdateTitle();
+                StatusText.Text = $"Alientech slave: {slave.Metadata.Summary()} — {size}; {hash}. Re-pack with tools/slave_file.py.";
+                return;
+            }
+
             var fw = FirmwareFile.Load(file);
             if (fw.Data.Length == 0) throw new InvalidDataException("The file is empty.");
             var project = Project.FromBinary(fw.Data, Path.GetFileNameWithoutExtension(file), Path.GetFileName(file));
@@ -710,7 +743,21 @@ public partial class MainWindow : Window
         var dlg = new OpenFileDialog { Filter = BinaryFilter, Title = "Import a modified file as a new version" };
         if (dlg.ShowDialog(this) != true) return;
         byte[] data;
-        try { data = FirmwareFile.Load(dlg.FileName).Data; }
+        try
+        {
+            if (dlg.FileName.EndsWith(".slave", StringComparison.OrdinalIgnoreCase) && SlaveFile.LooksLikeSlave(dlg.FileName))
+            {
+                var slave = SlaveFile.Read(dlg.FileName);
+                if (slave.LooksEncrypted)
+                {
+                    MessageBox.Show(this, $"That slave file's image is encrypted (entropy {slave.Entropy:0.00} of 8.0), not a plain ROM, so it cannot be imported as a version.",
+                        "Import", MessageBoxButton.OK, MessageBoxImage.Information);
+                    return;
+                }
+                data = slave.Image;
+            }
+            else data = FirmwareFile.Load(dlg.FileName).Data;
+        }
         catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException)
         {
             MessageBox.Show(this, $"Could not read {Path.GetFileName(dlg.FileName)}:\n{ex.Message}", "Import", MessageBoxButton.OK, MessageBoxImage.Error);

@@ -24,21 +24,33 @@ import time
 import zipfile
 
 
+IMAGE_EXTENSIONS = (".bin", ".ori", ".mod", ".hex", ".s19")
+
+
 def read_meta(xml):
+    def fields(tag):
+        return [m.group(1).strip() for m in re.finditer(rf"<{re.escape(tag)}(?:\s[^>]*)?>([^<]*)</{re.escape(tag)}>", xml)]
+
     def field(tag):
-        m = re.search(rf"<{tag}[^>]*>([^<]+)</{tag}>", xml)
-        return m.group(1).strip() if m else ""
+        found = fields(tag)
+        return found[0] if found else ""
+
+    # slave.xml has two <name> elements: the ECU's and the image file's ("tuned.bin")
+    names = fields("name")
+    ecu_name = next((n for n in names if not n.lower().endswith(IMAGE_EXTENSIONS)), "")
+    data_name = next((n for n in names if n.lower().endswith(IMAGE_EXTENSIONS)), "")
+    version = re.search(r'<slave\s[^>]*version="([^"]*)"', xml)
 
     return {
-        "version": field("slave version") or (re.search(r'<slave version="(\d+)"', xml).group(1) if "version=" in xml else ""),
+        "version": version.group(1) if version else "",
         "from": int(field("from") or 0),
         "to": int(field("to") or 0),
         "timestamp": field("timestamp"),
         "ecu_id": field("id"),
-        "ecu_name": field("name"),
+        "ecu_name": ecu_name,
         "model_id": field("model-id"),
         "mcu_id": field("mcu-id"),
-        "data_name": field("name"),
+        "data_name": data_name,
         "data_type": field("type"),
         "data_index": field("index"),
         "hash": field("hash"),
@@ -46,7 +58,12 @@ def read_meta(xml):
 
 
 def image_name(zip_file):
-    return next(i.filename for i in zip_file.infolist() if not i.filename.lower().endswith(".xml"))
+    """The image entry: a file (not a directory or macOS resource fork), preferring the usual image extensions."""
+    files = [i.filename for i in zip_file.infolist()
+             if not i.is_dir() and not i.filename.startswith("__MACOSX/") and not i.filename.lower().endswith(".xml")]
+    if not files:
+        raise ValueError("the slave file carries no image")
+    return next((f for f in files if f.lower().endswith(IMAGE_EXTENSIONS)), files[0])
 
 
 def command_info(path):
@@ -54,7 +71,10 @@ def command_info(path):
         names = [i.filename for i in z.infolist()]
         xml = next((z.read(n).decode("utf-8", "replace") for n in names if n.lower().endswith(".xml")), "")
         meta = read_meta(xml)
-        image = next((n for n in names if not n.lower().endswith(".xml")), "")
+        try:
+            image = image_name(z)
+        except ValueError:
+            image = ""
         data = z.read(image) if image else b""
     print(f"{os.path.basename(path)}: zip with {len(names)} entr(y/ies): {', '.join(names)}")
     print(f"  image        {image}  {len(data):,} bytes")
