@@ -300,8 +300,9 @@ The desktop app verifies signed licence keys offline (ECDSA P-256, `TF1-…`). T
   [docs/licensing/deployment.md](docs/licensing/deployment.md); the API is documented with curl in
   [docs/licensing/api.md](docs/licensing/api.md).
 
-The public key is compiled into the app; placing a `public.pem` next to the settings overrides it, so a deployment that runs
-its own portal can rotate keys with a release instead of a rebuild.
+The public key is compiled into the app and is the only key it trusts; there is no run-time override, so having the
+source and the key generator does not let anyone issue licences that official builds accept. Rotating the key means a
+new release.
 
 ## Where this stands against WinOLS 5
 

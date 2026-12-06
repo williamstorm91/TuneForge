@@ -22,27 +22,12 @@ public sealed class LicenseManager
     public const int TrialDays = 14;
 
     // Public half of the vendor signing key (licensing-keys/public.pem). The private key never ships.
-    // A deployment that runs its own licensing server can drop its own public.pem into the settings folder and rotate keys
-    // with a release instead of a rebuild; see KeyFile below.
-    public static string KeyFilePath => Path.Combine(AppSettings.Folder, "public.pem");
+    // Only this compiled-in key is trusted. There is deliberately no way to supply another one at run time: the source and
+    // the key generator are public, so a key read from disk would let anyone sign their own licences for official builds.
+    // Rotating the key means a new release.
 
-    /// <summary>The key in use: the vendor's compiled in, unless a public.pem was placed beside the settings.</summary>
-    public static string EffectivePublicKeyPem()
-    {
-        try
-        {
-            if (File.Exists(KeyFilePath))
-            {
-                string fromFile = File.ReadAllText(KeyFilePath).Trim();
-                if (fromFile.Contains("BEGIN PUBLIC KEY", StringComparison.Ordinal)) return fromFile;
-            }
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            // a broken key file must not stop the app from starting: fall back to the compiled key and let verification fail
-        }
-        return PublicKeyPem;
-    }
+    /// <summary>The key licences are verified against: the vendor's, compiled in.</summary>
+    public static string EffectivePublicKeyPem() => PublicKeyPem;
 
     private const string PublicKeyPem = """
         -----BEGIN PUBLIC KEY-----
