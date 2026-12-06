@@ -39,6 +39,12 @@ checks the synthetic cases only. Never commit ECU reads, customer files or vendo
 - **Open items** in `docs/marelli.md` and the README's Roadmap.
 - **Bug reports** with the smallest file or steps that show the problem. Don't attach customer files.
 
+## Licence and contributor agreement
+
+TuneForge is source-available under the [PolyForm Noncommercial License 1.0.0](LICENSE.md): free for non-commercial use;
+businesses need a commercial licence. Contributions are accepted under the [contributor agreement](CLA.md), which lets the
+project ship them in both. Tick the agreement box in the pull request template.
+
 ## Pull requests
 
 - One topic per pull request, with a test for every behaviour change.

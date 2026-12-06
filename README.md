@@ -326,3 +326,9 @@ are deliberately out of scope.
    that a real tune edited.
 5. A2L: more record-layout variants (`ALTERNATE_*`, `SRC_ADDR_*`); editing text-labelled values from a list
 6. Dockable/floating panels, multi-map compare
+
+## Licence
+
+Source-available under the [PolyForm Noncommercial License 1.0.0](LICENSE.md). Free for personal and other
+non-commercial use; tuning shops, file services and other businesses need a commercial licence. Contributions are welcome
+under the [contributor agreement](CLA.md); see [CONTRIBUTING.md](CONTRIBUTING.md).
