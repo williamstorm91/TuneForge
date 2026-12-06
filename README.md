@@ -2,6 +2,16 @@
 
 Desktop ECU calibration editor for professional tuning shops and file services. C# / .NET 10, WPF.
 
+## Public code and TuneForge Pro
+
+This repository is the TuneForge editor: projects and versions, hex and map editing, 2D/3D views, compare, every import
+and export, the generic checksum engine with presets and the ME7 layout, the map database and finder, the tuning library,
+batch processing, scripting and the `tf-inspect` command line. Official builds add **TuneForge Pro**, a closed add-on that
+the app and `tf-inspect` load from their own folder (`TuneForge.Pro*.dll`): the ECU family checksum readers (Bosch
+EDC16, EDC15P, MED17/EDC17, Magneti Marelli IAW and MJD) with their `tf-inspect` commands. The licensing portal and
+licence tool are private as well. Without the add-on everything here builds and runs; a file whose family needs a Pro
+reader is reported as having no checksum reader.
+
 ## Build and run
 
 ```bash
@@ -30,7 +40,7 @@ A zip archive with `project.json` (metadata, maps, checksum blocks, versions wit
 - Map table: heat colours, changed-cell markers, rectangular selection, type to set values, +/− raw steps, =/+/%/× operations, copy/paste (Excel text and WinOLS map text).
 - 2D curve chart and rotatable 3D surface, with the original shown as a ghost.
 - Compare against any version: changed maps (cells, max delta) and changed bytes outside any map.
-- Checksums: configurable blocks (Sum8/16/32, XOR32, CRC-16 CCITT, CRC-32; ranges, store address, byte order, complement, init value). Verify, correct, and correct automatically on save and export. Beyond that, the layouts real ECUs use are read out of the files themselves: Bosch ME7 (64 multipoint blocks plus the two-range main checksum), MED17/EDC17 (block tables, corrected by solving each block's CRC32 adjust dword) and EDC16U1/U31/U34 (a per-region constant, corrected by one subtraction). See [docs/checksum-layouts.md](docs/checksum-layouts.md).
+- Checksums: configurable blocks (Sum8/16/32, XOR32, CRC-16 CCITT, CRC-32; ranges, store address, byte order, complement, init value). Verify, correct, and correct automatically on save and export. Beyond that, the layouts real ECUs use are read out of the files themselves: Bosch ME7 (64 multipoint blocks plus the two-range main checksum) here, and MED17/EDC17, EDC16, EDC15P and Magneti Marelli in TuneForge Pro. See [docs/checksum-layouts.md](docs/checksum-layouts.md).
 - Import of TunerPro XDF (tables, constants, categories, linked and fixed axes) and A2L (CHARACTERISTIC VALUE/CURVE/MAP/VAL_BLK, COM/STD/FIX axes, LINEAR/RAT_FUNC, groups, address rebasing).
 
 ## Added in v0.2
@@ -67,14 +77,8 @@ A zip archive with `project.json` (metadata, maps, checksum blocks, versions wit
   - Standard and Pro editions (Pro adds the library and map finder);
   - a 14-day full trial, after which the app is a read-only viewer;
   - licence window (Miscellaneous › Licence…) to paste a key or load a `.tflic` file;
-  - vendor tool `tools/TuneForge.LicenseTool` (`keygen`, `issue`, `verify`).
-- **Installer:** `build-installer.ps1` runs the tests, publishes a self-contained x64 build and builds `artifacts/installer/TuneForge-Setup.msi` with WiX 5. It installs to Program Files with Start menu and desktop shortcuts, a `.tfp` file association and "Open with" for `.bin`/`.ori`/`.mod`, and supports upgrades. It uses a placeholder EULA (`installer/License.rtf`).
-
-### Issuing licences (vendor)
-```bash
-dotnet run --project tools/TuneForge.LicenseTool -- issue --key ../licensing-keys/private.pem --name "Shop Ltd" --email shop@example.com --edition Pro --days 365 --machine XXXX-XXXX-XXXX-XXXX --out shop.tflic
-```
-`licensing-keys/private.pem` is the signing key: keep it secret and back it up. Losing it means you can't issue keys that existing installs accept, and leaking it lets anyone make keys.
+  - a vendor licence tool (`keygen`, `issue`, `verify`), kept in the private TuneForge Pro repository.
+- **Installer:** a WiX 5 MSI (Program Files, Start menu and desktop shortcuts, `.tfp` association, "Open with" for `.bin`/`.ori`/`.mod`, upgrades). The official installer is built from the private repository, because it ships the Pro add-on.
 
 ## Added in v0.4
 - **Checksum auto-detection** (Checksums window › Auto-detect, or Miscellaneous › Checksums: auto-detect). It finds checksums in the unmodified original and keeps only candidates whose stored value equals the calculated one, so it can miss a checksum but never invents one. It knows two layouts:
@@ -189,7 +193,7 @@ dotnet run --project tools/TuneForge.LicenseTool -- issue --key ../licensing-key
 - **MEDC17/EDC17 reporter.** `tf-inspect medc17 <rom>` reads the checksum tables a MEDC17 image declares — block signature,
   32-byte structures, CRC32/ADD32/ADD16 — and reports which ones verify. It adopts and writes nothing, because there is no
   MEDC17 read in the reference data to confirm the documentation against; the day there is, this says so instead of
-  guessing. See [docs/medc17.md](docs/medc17.md).
+  guessing. (The MEDC17 reader is part of TuneForge Pro.)
 - **Vehicle index (Models.txt).** A CSV of `make;model;engine;ecu;partnumbers;notes` turns a part number or an ECU type into
   a car. Matching is literal — a printed number with spaces, or the ECU type when it names exactly one vehicle — because a
   wrong vehicle on a customer's file is worse than an empty field.
@@ -281,38 +285,21 @@ powershell -ExecutionPolicy Bypass -File verify.ps1     # Windows
 ./verify.sh                                            # Linux, macOS, CI
 ```
 
-One command, five checks: the build must have no warnings, the .NET suite must pass, both PHP suites must pass, and the
-**staged tree** — exactly what git would commit, copied elsewhere — must build and test clean. That last step is why the
-script exists: a file that was never added, or a stale build output, cannot make a local green run lie. `TUNEFORGE_TESTDATA`
-is picked up automatically when the reference data is installed, so the tests that read real ROMs and description files
-actually run instead of skipping.
+One command: the build must have no warnings, the .NET suite must pass, and the **staged tree** — exactly what git would
+commit, copied elsewhere — must build and test clean. That last step is why the script exists: a file that was never
+added, or a stale build output, cannot make a local green run lie. `TUNEFORGE_TESTDATA` is picked up automatically when
+the reference data is installed, so the tests that read real ROMs and description files actually run instead of skipping.
 
-Flags: `-SkipPhp` / `--skip-php` when PHP is not installed, `-SkipStage` / `--skip-stage` for a quick loop.
+Flag: `-SkipStage` / `--skip-stage` for a quick loop.
 
 ## Licensing
 
-The desktop app verifies signed licence keys offline (ECDSA P-256, `TF1-…`). Two ways to issue them:
-
-* **Offline**, with the vendor tool: `tools/TuneForge.LicenseTool` (`keygen`, `issue`, `verify`) — see
-  [docs/licensing/offline.md](docs/licensing/offline.md).
-* **A licensing portal** in `licensing/`: plain PHP that runs on Plesk/Ubuntu, with a web installer, an admin portal
-  (licences, seats, revocation, customers, audit) and an activation API the app calls. Deployment:
-  [docs/licensing/deployment.md](docs/licensing/deployment.md); the API is documented with curl in
-  [docs/licensing/api.md](docs/licensing/api.md).
+The desktop app verifies signed licence keys offline (ECDSA P-256, `TF1-…`), optionally bound to a machine. Keys are
+issued by the vendor with a private licence tool and licensing portal, which are not part of this repository.
 
 The public key is compiled into the app and is the only key it trusts; there is no run-time override, so having the
 source and the key generator does not let anyone issue licences that official builds accept. Rotating the key means a
 new release.
-
-## Where this stands against WinOLS 5
-
-[docs/winols5-features.md](docs/winols5-features.md) lists **every feature in the WinOLS 5.94 manual's table of contents** —
-293 entries, one row each, with a decision about this repository: 143 done, 39 done with a narrower scope, 33 partial, 41
-out of scope and 37 missing. [docs/winols5-parity.md](docs/winols5-parity.md) is the shorter argument about the gaps and
-the order they are worth building in. The
-biggest gap is the WinOLS map database - rules learned from existing definitions and applied to unknown ROMs - and it is
-the next major feature. Hardware programmers (BDM/BSL/EPROM/simulator), online checksum lookup and project obfuscation
-are deliberately out of scope.
 
 ## Roadmap (not built yet)
 1. Built-in presets for specific ECU families, made and verified from real customer originals (the detector plus "Save as preset" is the workflow for building them)

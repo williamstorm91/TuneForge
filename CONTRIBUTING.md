@@ -18,8 +18,7 @@ powershell -ExecutionPolicy Bypass -File verify.ps1     # Windows
 ./verify.sh                                            # Linux, macOS
 ```
 
-It builds with no warnings allowed, runs the .NET and PHP suites, and builds and tests the staged tree on its own.
-Use `-SkipPhp` / `--skip-php` if you don't have PHP.
+It builds with no warnings allowed, runs the .NET suite, and builds and tests the staged tree on its own.
 
 ## Real ECU reads are not in this repository
 
@@ -29,14 +28,14 @@ checks the synthetic cases only. Never commit ECU reads, customer files or vendo
 
 ## Where help is most useful
 
-- **Checksum readers for families that have none.** `docs/checksum-layouts.md` lists what the coverage sweep cannot read
-  yet (Siemens SID/SIMOS, Bosch ME9/MS4x, Delphi, Denso, IAW G7 …). Each reader lives in
-  `src/TuneForge.Core/Checksums/`, is reached through `ChecksumAuto`, and needs:
+- **Checksum readers for families that have none** (Siemens SID/SIMOS, Bosch ME9/MS4x, Delphi, Denso …). A reader
+  implements `IChecksumReader` (`src/TuneForge.Core/Checksums/ChecksumReaders.cs`), is registered with
+  `ChecksumReaders.Register`, is reached through `ChecksumAuto`, and needs:
   - the rule, and how its location and range are found from the file itself (no per-file constants);
   - tests on real reads (through `ReferenceData`), including a tuned file it corrects;
   - a note on what is proven and what is fitted, in the docs.
   `tf-inspect coverage <folder> --ext all` (in `tools/TuneForge.Inspect`) measures a reader over a whole folder.
-- **Open items** in `docs/marelli.md` and the README's Roadmap.
+- **Open items** in the README's Roadmap.
 - **Bug reports** with the smallest file or steps that show the problem. Don't attach customer files.
 
 ## Licence and contributor agreement

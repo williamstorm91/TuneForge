@@ -74,6 +74,7 @@ public partial class MainWindow : Window
 
     public MainWindow()
     {
+        Core.Extensions.TuneForgeExtensions.LoadFromApplicationFolder(); // add-ons register their checksum readers before anything reads a file
         Theme.Apply(_settings.Theme);
         Core.Checksums.ChecksumModules.Load(Dialogs.ChecksumModulesWindow.Folder);
         InitializeComponent();

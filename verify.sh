@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Verifies the whole repository with one command. Mirrors verify.ps1 for CI and Linux/macOS:
 #
-#   ./verify.sh [--skip-stage] [--skip-php]
+#   ./verify.sh [--skip-stage]
 #
 # The staged-tree step copies exactly what git would commit into a temporary folder and builds and tests that, so a file
 # that was never added - or a stale build output - cannot make a local green run lie.
@@ -9,11 +9,9 @@ set -uo pipefail
 cd "$(dirname "$0")"
 
 skip_stage=0
-skip_php=0
 for arg in "$@"; do
   case "$arg" in
     --skip-stage) skip_stage=1 ;;
-    --skip-php) skip_php=1 ;;
     *) echo "unknown option: $arg" >&2; exit 2 ;;
   esac
 done
@@ -58,15 +56,6 @@ else
 fi
 
 step tests dotnet test --nologo -v q
-
-if [ "$skip_php" -eq 0 ]; then
-  if command -v php >/dev/null 2>&1; then
-    step "php units" php licensing/tests/run.php
-    step "php http" php licensing/tests/http.php
-  else
-    summary+=("$(printf '%-12s %s' php 'skipped: not on PATH')"); echo "== php"; echo "   skipped: php is not on PATH"
-  fi
-fi
 
 if [ "$skip_stage" -eq 0 ]; then
   echo "== staged tree"

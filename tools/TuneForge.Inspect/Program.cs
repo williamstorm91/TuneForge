@@ -13,6 +13,10 @@ using TuneForge.Core.Projects;
 //   tf-inspect maps <rom> [--limit N]
 // Exit code 1 means something did not verify.
 
+// add-ons next to the tool: family checksum readers and their commands
+TuneForge.Core.Extensions.TuneForgeExtensions.LoadFromApplicationFolder();
+var extensionCommands = TuneForge.Core.Extensions.TuneForgeExtensions.Create<TuneForge.Core.Extensions.ICliCommand>().ToList();
+
 if (args.Length < 2) { Usage(); return 2; }
 // map names and folders are German more often than not; without this the console mangles them
 try { Console.OutputEncoding = System.Text.Encoding.UTF8; } catch (IOException) { /* a redirected console may refuse */ }
@@ -70,16 +74,16 @@ switch (command)
         return ProjectsCommand(path, rest, ValueOf("--properties"), Has("--commit"), Has("--no-backup"), ValueOf("--only"), limit);
     }
     case "identify": return IdentifyCommand(path);
-    case "medc17": return Medc17Command(path, limit, Has("--fix"), ValueOf("--write-rom"));
-    case "edc16": return Edc16Command(path, limit, Has("--fix"), ValueOf("--write-rom"));
     case "coverage": return CoverageCommand(path, ValueOf("--out"), limit, ValueOf("--ext"));
-    case "edc15": return Edc15Command(path, limit, Has("--fix"), ValueOf("--write-rom"));
-    case "mjd": return MjdCommand(path, limit, Has("--fix"), ValueOf("--write-rom"), ValueOf("--original"));
     case "sync": return SyncCommand(path, rest.FirstOrDefault(), limit);
     case "limits": return LimitsCommand(path, rest.FirstOrDefault(), limit);
     case "diff": return DiffCommand(path, rest.FirstOrDefault(), ValueOf("--maps"), limit);
     case "scan": return ScanCommand(path, ValueOf("--db"), ValueOf("--out"), Has("--flat"), Has("--all"));
-    default: Usage(); return 2;
+    default:
+        if (extensionCommands.FirstOrDefault(c => c.Name == command) is { } extension)
+            return extension.Run(new TuneForge.Core.Extensions.CliContext(args, path, rest, limit));
+        Usage();
+        return 2;
 }
 
 string? ValueOf(string name) => args.SkipWhile(a => a != name).Skip(1).FirstOrDefault();
@@ -135,22 +139,10 @@ void Usage()
           limits <rom> <defs> [--limit N]
                                          every map whose values sit outside the minimum and maximum its own definition
                                          declares - the check no checksum can make; exits 1 when one does
-          edc15 <file> [--limit N] [--fix [--write-rom out.bin]]
-                                         read and check the v4.1 regions of a Bosch EDC15P (VAG TDI) file
-          mjd <file> [--original ori.bin] [--fix [--write-rom out.bin]]
-                                         read and check the CODE/C1-C4 fields of a Magneti Marelli MJD (1.3 Multijet);
-                                         --original supplies the full read a calibration-only read needs for C1 and C2
           coverage <folder> [--out report.csv] [--ext bin,ori,mod | --ext all] [--limit N]
                                          which files in a folder have a checksum layout this build can read, how many
                                          verified, how many were corrected in memory, and what has no reader yet;
                                  --ext all reads every extension except archives, pictures, documents and definitions
-          edc16 <file> [--limit N] [--fix [--write-rom out.bin]]
-                                         read and check the protected regions an EDC16U1/U31/U34 file declares;
-                                         --fix absorbs the difference into each region's checksum dword
-          medc17 <file> [--limit N] [--fix [--write-rom out.bin]]
-                                         read the MED17/EDC17 checksum tables a file declares and check them;
-                                         --fix corrects them (additive first, then each block's CRC32) and
-                                         --write-rom saves the corrected copy
           identify <file>                what ECU is this? family, part numbers, software strings
           scan <folder> [--db x.mapdb] [--out report.csv] [--flat] [--all]
                                          identify every ECU read in a folder; with --db, say which it already knows;
@@ -171,6 +163,7 @@ void Usage()
 
         Exit code 1 = something did not verify.
         """);
+    foreach (var c in extensionCommands) Console.Error.WriteLine(c.Usage);
 }
 
 int Info(string file)
@@ -1057,105 +1050,6 @@ int SyncCommand(string romPath, string? defsPath, int limit)
     return 0;
 }
 
-int Edc15Command(string path, int limit, bool fix, string? writeRomPath)
-{
-    BinaryImage image;
-    try { image = new BinaryImage(FirmwareFile.Load(path).Data); }
-    catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException)
-    {
-        Console.Error.WriteLine($"{path}: {ex.Message}");
-        return 1;
-    }
-
-    var scan = TuneForge.Core.Checksums.Edc15Scanner.Scan(image.Span);
-    Console.WriteLine($"{Path.GetFileName(path)}: {image.Length:N0} bytes");
-    if (scan.Regions.Count == 0)
-    {
-        foreach (var note in scan.Notes) Console.WriteLine($"  ! {note}");
-        return 2;
-    }
-
-    Console.WriteLine($"  {scan.Variant}: {scan.CheckableCount} region(s) checked, {scan.VerifiedCount} reproduce" +
-                      (scan.AllValid ? " - every one holds" : ""));
-    foreach (var region in scan.Regions.Take(limit))
-        Console.WriteLine($"    0x{region.Start:X6}-0x{region.End - 1:X6} {(region.Empty ? "padding, skipped" : $"stored 0x{region.Stored:X8} calculated 0x{region.Calculated:X8} {(region.Valid ? "OK" : "differs")}")}");
-    if (scan.Regions.Count > limit) Console.WriteLine($"    ... {scan.Regions.Count - limit} more");
-
-    if (!fix)
-    {
-        Console.WriteLine("  note: this reads what the file declares. Add --fix to correct it.");
-        return scan.AllValid ? 0 : 1;
-    }
-
-    int corrected = TuneForge.Core.Checksums.Edc15Scanner.Fix(image, scan.Regions);
-    var after = TuneForge.Core.Checksums.Edc15Scanner.Scan(image.Span);
-    Console.WriteLine($"  corrected {corrected} region(s); " +
-                      (after.AllValid ? "every region now reproduces" : $"{after.CheckableCount - after.VerifiedCount} still do not"));
-    if (writeRomPath != null)
-    {
-        try { FirmwareFile.Save(writeRomPath, image.Span, 0, FirmwareFormat.Raw); Console.WriteLine($"  written to {writeRomPath}"); }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            Console.Error.WriteLine($"{writeRomPath}: {ex.Message}");
-            return 1;
-        }
-    }
-    return after.AllValid ? 0 : 1;
-}
-
-int MjdCommand(string path, int limit, bool fix, string? writeRomPath, string? originalPath)
-{
-    BinaryImage image;
-    ReadOnlyMemory<byte> original = default;
-    try
-    {
-        image = new BinaryImage(FirmwareFile.Load(path).Data);
-        if (originalPath != null) original = FirmwareFile.Load(originalPath).Data;
-    }
-    catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException)
-    {
-        Console.Error.WriteLine($"{path}: {ex.Message}");
-        return 1;
-    }
-
-    var scan = TuneForge.Core.Checksums.MjdScanner.Scan(image.Span, original.Span);
-    Console.WriteLine($"{Path.GetFileName(path)}: {image.Length:N0} bytes");
-    if (scan == null)
-    {
-        Console.WriteLine("  no MJD sector header (AA55CC33 next to a 0x06 'F' id) in this file");
-        return 2;
-    }
-
-    Console.WriteLine($"  {scan.Family}, calibration sector at 0x{scan.CalBase:X}: {scan.CheckableCount} field(s) checked, " +
-                      $"{scan.VerifiedCount} hold" + (scan.CheckableCount > 0 && scan.CheckableCount == scan.VerifiedCount ? " - every one" : ""));
-    foreach (var f in scan.Fields.Take(limit))
-        Console.WriteLine($"    {f.Name,-4} 0x{f.Offset:X6}  " + (f.Calculated is { } calc
-            ? $"stored 0x{f.Stored:X4} calculated 0x{calc:X4}  {(f.Valid ? "OK" : "DIFFERS")}  ({f.How})"
-            : $"not checked: {f.How}"));
-    foreach (var note in scan.Notes) Console.WriteLine($"  ! {note}");
-
-    if (!fix)
-    {
-        Console.WriteLine("  note: this reads what the file declares. Add --fix to correct it.");
-        return scan.VerifiedCount == scan.CheckableCount ? 0 : 1;
-    }
-
-    int corrected = TuneForge.Core.Checksums.MjdScanner.Fix(image, original.Span);
-    var after = TuneForge.Core.Checksums.MjdScanner.Scan(image.Span, original.Span)!;
-    Console.WriteLine($"  corrected {corrected} field(s); " +
-                      (after.VerifiedCount == after.CheckableCount ? "every checkable field now holds" : $"{after.CheckableCount - after.VerifiedCount} still do not"));
-    if (writeRomPath != null)
-    {
-        try { FirmwareFile.Save(writeRomPath, image.Span, 0, FirmwareFormat.Raw); Console.WriteLine($"  written to {writeRomPath}"); }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            Console.Error.WriteLine($"{writeRomPath}: {ex.Message}");
-            return 1;
-        }
-    }
-    return after.VerifiedCount == after.CheckableCount ? 0 : 1;
-}
-
 int CoverageCommand(string folder, string? outPath, int limit, string? extList)
 {
     if (!Directory.Exists(folder))
@@ -1202,110 +1096,6 @@ int CoverageCommand(string folder, string? outPath, int limit, string? extList)
         }
     }
     return report.FailedToCorrect == 0 ? 0 : 1;
-}
-
-int Edc16Command(string path, int limit, bool fix, string? writeRomPath)
-{
-    BinaryImage image;
-    try { image = new BinaryImage(FirmwareFile.Load(path).Data); }
-    catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException)
-    {
-        Console.Error.WriteLine($"{path}: {ex.Message}");
-        return 1;
-    }
-
-    var scan = TuneForge.Core.Checksums.Edc16Scanner.Scan(image.Span);
-    Console.WriteLine($"{Path.GetFileName(path)}: {image.Length:N0} bytes");
-    if (scan.Regions.Count == 0)
-    {
-        foreach (var note in scan.Notes) Console.WriteLine($"  ! {note}");
-        Console.WriteLine("  looked for the FA DE CA FE CA FE AF FE signature at region + 0x3C, which EDC16U1/U31/U34 and the " +
-                          "calibration area of C39 carry");
-        return 2;
-    }
-
-    Console.WriteLine($"  {scan.Regions.Count} protected region(s), {scan.VerifiedCount} meet the 0x{Edc16Scanner.TargetSum:X8} invariant");
-    foreach (var region in scan.Regions.Take(limit))
-        Console.WriteLine($"    0x{region.Start:X6}-0x{region.End:X6} ({region.Length / 1024,6:N0} KB) checksum at 0x{region.ChecksumOffset:X6} " +
-                          $"sum 0x{region.Sum:X8} stored 0x{region.Stored:X8} {(region.Valid ? "OK" : $"would be 0x{region.Expected:X8}")}");
-    if (scan.Regions.Count > limit) Console.WriteLine($"    ... {scan.Regions.Count - limit} more");
-
-    if (!fix)
-    {
-        Console.WriteLine("  note: this reads what the file declares. Add --fix to correct it.");
-        return scan.AllValid ? 0 : 1;
-    }
-
-    int corrected = TuneForge.Core.Checksums.Edc16Scanner.Fix(image, scan.Regions);
-    var after = TuneForge.Core.Checksums.Edc16Scanner.Scan(image.Span);
-    Console.WriteLine($"  corrected {corrected} region(s); {(after.AllValid ? "every region now meets the invariant" : $"{after.Regions.Count - after.VerifiedCount} still do not")}");
-    if (writeRomPath != null)
-    {
-        try
-        {
-            FirmwareFile.Save(writeRomPath, image.Span, 0, FirmwareFormat.Raw);
-            Console.WriteLine($"  written to {writeRomPath}");
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            Console.Error.WriteLine($"{writeRomPath}: {ex.Message}");
-            return 1;
-        }
-    }
-    return after.AllValid ? 0 : 1;
-}
-
-int Medc17Command(string path, int limit, bool fix, string? writeRomPath)
-{
-    BinaryImage image;
-    try { image = new BinaryImage(FirmwareFile.Load(path).Data); }
-    catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException)
-    {
-        Console.Error.WriteLine($"{path}: {ex.Message}");
-        return 1;
-    }
-    var scan = TuneForge.Core.Checksums.Medc17Scanner.Scan(image.Span);
-    Console.WriteLine($"{Path.GetFileName(path)}: {image.Length:N0} bytes");
-    Console.WriteLine($"  {scan.Blocks.Count} block(s), {scan.CheckableCount} checkable checksum structure(s), " +
-                      $"{scan.VerifiedCount} verified" +
-                      (scan.ReservedCount > 0 ? $", {scan.ReservedCount} reserved/unprogrammed skipped" : "") +
-                      (scan.AllValid ? " - every checksum this file declares holds" : ""));
-    foreach (var block in scan.Blocks)
-    {
-        Console.WriteLine($"  block 0x{block.Offset:X} {block.BlockName} (size 0x{block.Size:X}, " +
-                          (block.Unprogrammed
-                              ? $"{block.Structures.Count} structure(s) reserved/unprogrammed - nothing to verify"
-                              : $"{block.VerifiedCount}/{block.Structures.Count} verified{(block.Verified ? ", consistent" : "")}") + ")");
-        foreach (var s in block.Structures.Take(limit))
-            Console.WriteLine($"    0x{s.Offset:X} {s.Range} {s.AlgorithmName,-6} seed 0x{s.Seed:X8} " +
-                              $"expected 0x{s.Expected:X8} calculated 0x{s.Calculated:X8} {(s.Verified ? "OK" : "differs")}");
-    }
-    foreach (var note in scan.Notes) Console.WriteLine($"  ! {note}");
-
-    if (!fix)
-    {
-        Console.WriteLine("  note: this reads what a file declares; it adopts nothing. Add --fix to correct it.");
-        return scan.Blocks.Count > 0 ? 0 : 2;
-    }
-
-    var fixResult = TuneForge.Core.Checksums.Medc17Fixer.Fix(image, scan.Blocks);
-    Console.WriteLine($"  corrected {fixResult.AddCorrected} additive checksum(s) and {fixResult.CrcCorrected} CRC32 checksum(s); " +
-                      (fixResult.AllValid ? "every checksum now holds" : $"{fixResult.StillInvalid} still do not"));
-    foreach (var note in fixResult.Notes) Console.WriteLine($"  ! {note}");
-    if (writeRomPath != null)
-    {
-        try
-        {
-            FirmwareFile.Save(writeRomPath, image.Span, 0, FirmwareFormat.Raw);
-            Console.WriteLine($"  written to {writeRomPath}");
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            Console.Error.WriteLine($"{writeRomPath}: {ex.Message}");
-            return 1;
-        }
-    }
-    return fixResult.AllValid ? 0 : 1;
 }
 
 int IdentifyCommand(string path)

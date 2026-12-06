@@ -1,14 +1,13 @@
-# Verifies the whole repository with one command: the staged-tree build, the .NET suite, and both PHP suites.
+# Verifies the whole repository with one command: the build, the .NET suite and the staged-tree build.
 #
-#   powershell -ExecutionPolicy Bypass -File verify.ps1 [-SkipStage] [-SkipPhp]
+#   powershell -ExecutionPolicy Bypass -File verify.ps1 [-SkipStage]
 #
 # The staged-tree check is the important one and the reason this exists: it copies exactly what git would commit into a
 # temporary folder and builds and tests *that*, so a file that was never added - or a stale build output - cannot make a
 # local green run lie. TUNEFORGE_TESTDATA is used when the reference data is installed, which is what makes the tests that
 # read real ROMs and description files actually run instead of skipping.
 param(
-    [switch]$SkipStage,
-    [switch]$SkipPhp
+    [switch]$SkipStage
 )
 $ErrorActionPreference = "Stop"
 Set-Location $PSScriptRoot
@@ -45,24 +44,6 @@ Step "tests" {
     $line = ($out -split "`n" | Where-Object { $_ -match 'Passed!|Failed!' } | Select-Object -First 1)
     if (-not $line) { throw "no test summary" }
     $line.Trim()
-}
-
-if (-not $SkipPhp) {
-    if (-not (Get-Command php -ErrorAction SilentlyContinue)) {
-        $results["php"] = "skipped: php is not on PATH"
-        Write-Host "== php" -ForegroundColor Cyan; Write-Host "   skipped: php is not on PATH" -ForegroundColor DarkYellow
-    } else {
-        Step "php units" {
-            $out = php licensing/tests/run.php 2>&1 | Out-String
-            if ($LASTEXITCODE -ne 0) { throw "php licensing/tests/run.php failed" }
-            (($out -split "`n" | Where-Object { $_ -match 'passed,' }) | Select-Object -Last 1).Trim()
-        }
-        Step "php http" {
-            $out = php licensing/tests/http.php 2>&1 | Out-String
-            if ($LASTEXITCODE -ne 0) { throw "php licensing/tests/http.php failed" }
-            (($out -split "`n" | Where-Object { $_ -match 'passed,' }) | Select-Object -Last 1).Trim()
-        }
-    }
 }
 
 if (-not $SkipStage) {
